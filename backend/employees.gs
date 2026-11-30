@@ -68,6 +68,7 @@ function employeeOut_(e, slips) {
         dob: e.dob, doj: e.doj, phone: e.phone, alt_phone: e.alt_phone || "", email: e.email, address: e.address,
         base_salary: e.base_salary, pay_type: payTypeOf_(e), day_rate: e.day_rate || 0,
         paid_holidays: str_(e.paid_holidays), // "" means the number in Settings
+        kiosk_id: e.kiosk_id || 0, kiosk_name: kioskName_(e.kiosk_id), // 0 = not on the roster
         recurring: e.recurring || [], status: e.status || "active", dol: e.dol,
         notes: e.notes, created_at: e.created_at, updated_at: e.updated_at,
         slips: slips || 0,
@@ -120,11 +121,19 @@ function apiSaveEmployee_(p, ctx) {
         if (clash) fail_("Emp No. " + empNo + " already belongs to " + clash.name);
         const existing = p.id ? findBy_("Employees", "id", Number(p.id)) : null;
         if (p.id && !existing) fail_("Employee not found");
+        // the kiosk whose roster they are on. Not sent (an older app): it stays as it is. A kiosk that has
+        // since closed stays on whoever has it; a new choice must be an open one.
+        const had = existing ? existing.kiosk_id || 0 : 0;
+        const kioskId = p.kiosk_id === undefined ? had : Number(p.kiosk_id) || 0;
+        if (kioskId && kioskId !== had) {
+            const k = findBy_("Kiosks", "id", kioskId);
+            if (!k || !k.active) fail_("Choose one of the open kiosks");
+        }
         const now = nowStr_();
         const fields = {
             emp_no: empNo, name, designation: roleFor_(designation, existing), location: str_(p.location), dob, doj,
             phone: str_(p.phone).slice(0, 20), alt_phone: str_(p.alt_phone).slice(0, 20), email, address: str_(p.address), base_salary: base,
-            pay_type: payType, day_rate: dayRate, paid_holidays: paidHolidays,
+            pay_type: payType, day_rate: dayRate, paid_holidays: paidHolidays, kiosk_id: kioskId,
             recurring: cleanRecurring_(p.recurring), notes: str_(p.notes), updated_at: now,
         };
         if (p.id) {
@@ -167,6 +176,7 @@ function apiDeleteEmployee_(p, ctx) {
         const e = findBy_("Employees", "id", Number(p.id));
         if (!e) fail_("Employee not found");
         if (slipCounts_()[e.id]) fail_(e.name + " has salary slips. Mark them as left instead, so the slips stay.");
+        emptyRows_("Roster", rows_("Roster").filter((r) => r.employee_id === e.id).map((r) => r._r));
         deleteRow_("Employees", e);
         log_(ctx, "DELETE", "Employees", e.id, e.name + " (Emp No. " + e.emp_no + ")");
         return { message: "Employee deleted" };

@@ -298,6 +298,7 @@ function slipDetail_(s) {
         text: slipText_(s, items),
         // base_salary: their full monthly base, for the part-month suggestion on a joiner's or leaver's draft
         employee: e ? { id: e.id, name: e.name, email: e.email, phone: e.phone, status: e.status, base_salary: e.base_salary } : null,
+        roster: rosterOnSlip_(s, e), // a draft's: what the roster says, for "Fill from roster"
         auto: {
             leave_amount: Math.round(perDay * s.unpaid_days),
             holiday_amount: Math.round(perDay * Math.max(0, r2_(s.paid_holidays - paidUsed))),
@@ -417,8 +418,9 @@ function assertCanHaveSlip_(e, month) {
 function blankSlip_(e, month, ctx, id) {
     const now = nowStr_();
     const type = payTypeOf_(e);
-    // someone paid per event day has no base, so no holiday rule: their slip carries no days off at all
-    const holidays = type === "event" ? 0 : paidHolidaysFor_(e);
+    // someone paid per event day has no base, so no holiday rule: their slip carries no days off at all.
+    // Everyone else has their usual paid holidays, or the number the roster gives them this month.
+    const holidays = type === "event" ? 0 : monthOffs_(e, month);
     // a new slip assumes the holiday was taken — but not more days than they were employed that month
     const assumed = Math.min(holidays, employedSpan_(e, month).days);
     const taken = splitHalf_(assumed);
@@ -466,7 +468,7 @@ function writeItems_(slipId, items) {
  * Create a draft, or save changes to one.
  * payload: { id } or { employee_id, month }, plus any of base_salary, the days off (paid_off,
  * paid_half, unpaid_off, unpaid_half — or days_off, a total, from an app before there were four
- * kinds), day_marks (the dates; when there are any, the days off and event days are counted from them
+ * kinds; a new slip with none of these takes the roster's), day_marks (the dates; when there are any, the days off and event days are counted from them
  * and the counts sent are ignored), event_days, event_rate, items (the added lines), leave_amount /
  * holiday_amount / event_amount (typed over the worked-out ones; blank = worked out), notes.
  */
@@ -475,6 +477,7 @@ function apiSaveSlip_(p, ctx) {
         let s;
         let e;
         const isNew = !p.id;
+        const given = (v) => v !== undefined && v !== null && v !== "";
         if (isNew) {
             e = findBy_("Employees", "id", Number(p.employee_id));
             if (!e) fail_("Employee not found");
@@ -483,6 +486,8 @@ function apiSaveSlip_(p, ctx) {
             if (rows_("Salary_Slips").some((x) => x.employee_id === e.id && x.month === month))
                 fail_(e.name + " already has a slip for " + monthLabel_(month), "EXISTS");
             s = blankSlip_(e, month, ctx, nextId_("Salary_Slips"));
+            // no days off sent: the roster's, if every date on it is filled in
+            if (p.day_marks === undefined && !OFF_KEYS_.concat("days_off").some((k) => given(p[k]))) startFromRoster_(s, e);
         } else {
             s = findBy_("Salary_Slips", "id", Number(p.id));
             if (!s) fail_("Slip not found", "NOT_FOUND");
@@ -494,7 +499,6 @@ function apiSaveSlip_(p, ctx) {
             p.items !== undefined ? cleanItems_(p.items)
                 : isNew ? cleanRecurring_(e.recurring).map((l) => Object.assign({ qty: 0 }, l))
                     : itemsOf_(s.id).filter((i) => !i.auto);
-        const given = (v) => v !== undefined && v !== null && v !== "";
         // the dates, when marked, decide the days off and the event days
         const marks = cleanMarks_(p.day_marks !== undefined ? p.day_marks : s.day_marks, s.month, payTypeOf_(s), slipSpan_(s));
         const fromMarks = countsFromMarks_(marks);
@@ -551,6 +555,7 @@ function apiPrepareMonth_(p, ctx) {
         let items = [];
         todo.forEach((e) => {
             const s = blankSlip_(e, month, ctx, slipId++);
+            startFromRoster_(s, e);
             const c = computeSlip_(s.base_salary, s.salary_days, s.paid_holidays, offCounts_(s), cleanRecurring_(e.recurring).map((l) => Object.assign({ qty: 0 }, l)), {}, { type: s.pay_type, days: 0, rate: s.event_rate });
             applyFigures_(s, c);
             slips.push(s);

@@ -230,6 +230,27 @@ function DraftSlip({ d, setD }) {
     }
   };
 
+  // a draft whose month has a roster: what it says, and the way to take it over
+  const ro = eventPaid ? null : d.roster;
+  const roWords = ro
+    ? [ro.off ? `${ro.off} off` : "", ro.half ? `${ro.half} half shift${ro.half === 1 ? "" : "s"}` : "", ro.off || ro.half ? "" : "no days off", ro.blank ? `${ro.blank} date${ro.blank === 1 ? "" : "s"} not filled in` : ""]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const fillFromRoster = async () => {
+    const text =
+      `The days off on this slip become the roster's: ${roWords}. Paid offs this month: ${ro.holidays}.` +
+      (ro.blank ? ` The ${ro.blank === 1 ? "date" : "dates"} not filled in will count as worked.` : "") +
+      " Event days, other lines and the note stay.";
+    if (!(await confirm({ title: "Fill from the roster?", text, okText: "Fill" }))) return;
+    run("Filling from the roster…", async () => {
+      if (dirty) await save();
+      const r = await api("fillSlipFromRoster", { id: s.id });
+      adopt(r.data);
+      toast(r.message, "success", 4000);
+    });
+  };
+
   // what the days off come to, in a line: "1.5 of 2 paid holidays used · 2 days unpaid: −₹1,000"
   const paid = Number(s.paid_holidays) || 0;
   const daysNote = [
@@ -348,6 +369,18 @@ function DraftSlip({ d, setD }) {
                   <button type="button" className="link-btn" onClick={() => setBase(String(partBase))}>
                     Use it
                   </button>
+                </div>
+              )}
+              {ro && (
+                <div className={"part-month small" + (ro.same ? " same" : "")}>
+                  <b>Roster:</b> {roWords}.{" "}
+                  {ro.same ? (
+                    "This slip has the same days off."
+                  ) : (
+                    <button type="button" className="link-btn" disabled={busy} onClick={fillFromRoster}>
+                      Fill from roster
+                    </button>
+                  )}
                 </div>
               )}
               <div className="field">

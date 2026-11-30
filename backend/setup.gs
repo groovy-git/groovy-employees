@@ -28,17 +28,17 @@ function alert_(msg) {
 
 /* ---------- reset all data (going live after testing) ---------- */
 
-// the tabs that hold the data. Users (the admin logins) and Settings are not in this list: they are kept.
-const RESET_TABS_ = ["Employees", "Salary_Slips", "Slip_Items", "Activity_Logs", "Sessions"];
+// the tabs that hold the data. Users (the logins), Settings and Kiosks are not in this list: they are kept.
+const RESET_TABS_ = ["Employees", "Salary_Slips", "Slip_Items", "Roster", "Activity_Logs", "Sessions"];
 
 function resetAllData() {
     const ui = SpreadsheetApp.getUi();
     const r = ui.prompt(
         "Reset all data",
-        "This permanently deletes every employee, every salary slip with its lines, and the activity log. " +
+        "This permanently deletes every employee, every salary slip with its lines, the roster, and the activity log. " +
             "Everyone is logged out.\n\n" +
             "The slip PDFs in Salary_Slips go to Drive's bin, where they can be recovered for 30 days.\n\n" +
-            "Kept: the admin logins and their passwords, and everything in Settings (company, roles, salary rules). " +
+            "Kept: the logins and their passwords, the kiosks, and everything in Settings (company, roles, salary rules). " +
             "Back_up is not touched.\n\n" +
             "A copy of this sheet as it is now is saved in Back_up first.\n\n" +
             "Type RESET to continue:",
@@ -64,12 +64,12 @@ function resetAllData() {
                 ? "The slip PDFs could not be moved to Drive's bin — delete the Salary_Slips folder by hand.\n"
                 : "Slip PDFs moved to Drive's bin: " + res.pdfs + ".\n") +
             "The sheet as it was just before is in Back_up/" + res.backup + ".\n\n" +
-            "Admin logins and settings were kept. Log in again in the app.",
+            "Logins, kiosks and settings were kept. Log in again in the app.",
     );
 }
 
 /**
- * Clear every employee, slip and log line; keep the logins and the settings.
+ * Clear every employee, slip, roster and log line; keep the logins, the kiosks and the settings.
  *
  * A copy of the sheet is made first, and if that fails nothing is cleared: this is the one action in
  * the app that cannot be undone from inside it, so it never runs without something to go back to.
@@ -428,6 +428,12 @@ function seedDemo() {
     // a role from the list in Settings; if the list was changed and no longer has it, the first one there
     const role = (want) => (roles_().indexOf(want) >= 0 ? want : roles_()[0]);
 
+    // the two kiosks, with different hours
+    const kiosk = {};
+    [["Kondhwa", "08:30", "21:30"], ["Kalyani Nagar", "11:30", "21:30"]].forEach((k) => {
+        kiosk[k[0]] = apiSaveKiosk_({ name: k[0], open: k[1], close: k[2] }, ctx).data.id;
+    });
+
     // [emp_no, name, designation, location, dob, doj, phone, base, recurring, event day rate]
     // Ayesha is paid per event day (no base); Sameer has a base and also works the odd event
     const team = [
@@ -440,7 +446,9 @@ function seedDemo() {
     ];
     team.forEach((t) =>
         apiSaveEmployee_(
-            { emp_no: t[0], name: t[1], designation: t[2], location: t[3], dob: t[4], doj: t[5], phone: t[6], email: t[1].split(" ")[0].toLowerCase() + "@demo.local", base_salary: t[7], recurring: t[8], pay_type: t[7] ? "monthly" : "event", day_rate: t[9] || 0 },
+            { emp_no: t[0], name: t[1], designation: t[2], location: t[3], dob: t[4], doj: t[5], phone: t[6], email: t[1].split(" ")[0].toLowerCase() + "@demo.local", base_salary: t[7], recurring: t[8], pay_type: t[7] ? "monthly" : "event", day_rate: t[9] || 0,
+              // the store manager and the kiosk salespeople are on the roster
+              kiosk_id: t[0] === 1 || t[0] === 2 || t[0] === 3 || t[0] === 6 ? kiosk[t[3]] : 0 },
             ctx,
         ),
     );
@@ -479,8 +487,41 @@ function seedDemo() {
                 }
             });
     });
+    seedRoster_(last, kiosk, ctx);
     alert_(
         "Demo data loaded: " + team.length + " employees, " + monthLabel_(before) + " finalized (PDFs are in Salary_Slips), " +
-            monthLabel_(last) + " left as drafts. One of the team is paid per event day.\n\nThe email addresses are made up — change one to your own before trying Email.",
+            monthLabel_(last) + " left as drafts. One of the team is paid per event day. The roster is filled in for " + monthLabel_(last) + " and started for this month.\n\nThe email addresses are made up — change one to your own before trying Email.",
     );
+}
+
+/**
+ * Demo roster: last month filled in (so its drafts can be filled from it), this month half done.
+ * Two people get 2 and 3 paid offs a month — after the slips above were made, which keep theirs.
+ */
+function seedRoster_(last, kiosk, ctx) {
+    const a = kiosk["Kondhwa"];
+    const b = kiosk["Kalyani Nagar"];
+    const person = {};
+    resetReqCache_();
+    rows_("Employees").forEach((e) => (person[e.emp_no] = e));
+    [[2, "2"], [3, "3"]].forEach((x) => {
+        resetReqCache_();
+        apiSaveEmployee_(Object.assign(employeeOut_(person[x[0]], 0), { paid_holidays: x[1] }), ctx);
+    });
+    const plan = (emp, d) => {
+        if (emp === 2) return d === 8 || d === 22 ? "O" : d === 15 ? "M" + a : "F" + a; // 2 offs and a half shift
+        if (emp === 3) return d % 14 === 5 ? "O" : "F" + b; // 5th and 19th: 2 of her 3 offs
+        if (emp === 6) return d === 12 ? "O" : d % 2 ? "F" + a : d === 20 ? "E" + a : "F" + a;
+        return d === 5 || d === 19 ? "F" + b : d === 26 ? "O" : "F" + a; // the store manager covers Asha's offs
+    };
+    const fill = (month, to) => {
+        const changes = [];
+        [1, 2, 3, 6].forEach((emp) => {
+            for (let d = 1; d <= to; d++) changes.push({ employee_id: person[emp].id, day: d, v: plan(emp, d), was: "" });
+        });
+        resetReqCache_();
+        apiSaveRoster_({ month, changes }, ctx);
+    };
+    fill(last, daysInMonth_(last));
+    fill(todayStr_().slice(0, 7), 14);
 }

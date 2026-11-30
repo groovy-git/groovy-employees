@@ -1,7 +1,7 @@
 /**
  * Local dev API: runs the real backend (.gs files) on an in-memory sheet with demo data.
  *   node backend/dev/server.js      → http://localhost:8787
- * Login: admin@demo.local / admin123
+ * Login: admin@demo.local / admin123, or manager@demo.local / manager123 (the roster only)
  */
 const http = require("http");
 const { createEnv } = require("./mock-gas");
@@ -20,6 +20,8 @@ vm_run(`(function () {
     const u = rows_("Users")[0];
     u.email = "admin@demo.local"; u.name = "Admin"; u.salt = newSalt_(); u.pwd_hash = hashPwd_("admin123", u.salt);
     updateRows_("Users", [u]);
+    const salt = newSalt_();
+    appendRows_("Users", [{ id: 2, name: "Meera Manager", email: "manager@demo.local", phone: "", role: "manager", pwd_hash: hashPwd_("manager123", salt), salt, active: 1, otp: "", otp_exp: "", created_at: nowStr_(), updated_at: nowStr_() }]);
 })()`);
 ctx.seedDemo();
 console.log(env.alerts.pop());
@@ -72,5 +74,5 @@ http
         });
     })
     .listen(PORT, () =>
-        console.log(`Groovy Employees mock API on http://localhost:${PORT}\nLogin: admin@demo.local / admin123\nEmails are not sent locally — preview the latest at http://localhost:${PORT}/mail`),
+        console.log(`Groovy Employees mock API on http://localhost:${PORT}\nLogin: admin@demo.local / admin123 (admin), manager@demo.local / manager123 (manager)\nEmails are not sent locally — preview the latest at http://localhost:${PORT}/mail`),
     );

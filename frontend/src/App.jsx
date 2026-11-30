@@ -1,7 +1,8 @@
 import { Component, Suspense, useEffect } from "react";
-import { Home as HomeIcon, Users, Banknote, Menu, UserCog, Settings as Cog, History, UserCircle, LogOut } from "lucide-react";
+import { Home as HomeIcon, Users, Banknote, Menu, UserCog, Settings as Cog, History, UserCircle, LogOut, CalendarDays, Store } from "lucide-react";
 import { useApp } from "./store";
 import { useRoute, navigate } from "./lib/router";
+import { isAdmin } from "./lib/format";
 import { Toasts, Spinner, SkeletonList, Empty } from "./components/ui";
 import TopBar from "./components/TopBar";
 import BusyOverlay from "./components/BusyOverlay";
@@ -11,6 +12,8 @@ import Home from "./pages/Home";
 
 const Employees = lazyScreen(() => import("./pages/Employees"));
 const EmployeeDetail = lazyScreen(() => import("./pages/EmployeeDetail"));
+const Roster = lazyScreen(() => import("./pages/Roster"));
+const Kiosks = lazyScreen(() => import("./pages/Kiosks"));
 const Payroll = lazyScreen(() => import("./pages/Payroll"));
 const Slip = lazyScreen(() => import("./pages/Slip"));
 const More = lazyScreen(() => import("./pages/More"));
@@ -21,15 +24,15 @@ const Account = lazyScreen(() => import("./pages/Account"));
 
 // the screens are separate files so the app starts fast; fetch them quietly once Home is up,
 // otherwise the first tap on a screen waits for its file over mobile data
-const PRELOAD = [
+const PRELOAD_ALL = [() => import("./pages/Roster"), () => import("./pages/More"), () => import("./pages/Account")];
+const PRELOAD_ADMIN = [
   () => import("./pages/Employees"),
   () => import("./pages/Payroll"),
   () => import("./pages/Slip"),
   () => import("./pages/EmployeeDetail"),
-  () => import("./pages/More"),
   () => import("./pages/Settings"),
   () => import("./pages/Users"),
-  () => import("./pages/Account"),
+  () => import("./pages/Kiosks"),
   () => import("./pages/Logs"),
 ];
 
@@ -63,15 +66,16 @@ function connectionIsCheap() {
   }
 }
 
-function usePreloadScreens(ready) {
+function usePreloadScreens(ready, admin) {
   useEffect(() => {
     if (!ready || !connectionIsCheap()) return;
+    const list = admin ? [...PRELOAD_ADMIN, ...PRELOAD_ALL] : PRELOAD_ALL;
     let i = 0;
     let stop = false;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
     const next = () => {
-      if (stop || i >= PRELOAD.length) return;
-      PRELOAD[i++]()
+      if (stop || i >= list.length) return;
+      list[i++]()
         .catch(() => {}) // offline or a slow network: the screen loads normally when opened
         .then(() => idle(next));
     };
@@ -81,7 +85,7 @@ function usePreloadScreens(ready) {
       stop = true;
       clearTimeout(start);
     };
-  }, [ready]);
+  }, [ready, admin]);
 }
 
 // iPhone home-screen app: at launch, and after the login keyboard closes, iOS can think the screen is
@@ -147,12 +151,16 @@ class ScreenGuard extends Component {
   }
 }
 
-const PAGES = ["home", "employees", "payroll", "slips", "more", "users", "settings", "logs", "account"];
+// the screens each kind of login has; any other address opens their first one
+const ADMIN_PAGES = ["home", "employees", "roster", "kiosks", "payroll", "slips", "more", "users", "settings", "logs", "account"];
+const MANAGER_PAGES = ["roster", "more", "account"];
 
 function Page({ route }) {
   const { page, parts } = route;
   switch (page) {
     case "employees": return parts[1] ? <EmployeeDetail key={parts[1]} id={Number(parts[1])} /> : <Employees />;
+    case "roster": return <Roster month={parts[1]} />;
+    case "kiosks": return <Kiosks />;
     case "payroll": return <Payroll month={parts[1]} />;
     case "slips": return parts[1] ? <Slip key={parts[1]} id={Number(parts[1])} /> : <Payroll />;
     case "more": return <More />;
@@ -168,7 +176,8 @@ export default function App() {
   const { user, booting, settings, online, logout } = useApp();
   const route = useRoute();
   const ready = !!user && !(booting && !settings.business_name);
-  usePreloadScreens(ready);
+  const admin = isAdmin(user);
+  usePreloadScreens(ready, admin);
   useHomeWhenLoggedOut(!user);
   useIosViewportNudge(ready);
 
@@ -182,22 +191,25 @@ export default function App() {
       </div>
     );
 
-  const page = PAGES.includes(route.page) ? route.page : "home";
+  const pages = admin ? ADMIN_PAGES : MANAGER_PAGES;
+  const page = pages.includes(route.page) ? route.page : pages[0];
   // which tab is lit: a slip belongs to Payroll, and the admin screens to More
-  const section = page === "slips" ? "payroll" : ["users", "settings", "logs", "account"].includes(page) ? "more" : page;
+  const section = page === "slips" ? "payroll" : ["kiosks", "users", "settings", "logs", "account"].includes(page) ? "more" : page;
 
   const tabs = [
     { id: "home", label: "Home", icon: HomeIcon },
     { id: "employees", label: "Employees", icon: Users },
+    { id: "roster", label: "Roster", icon: CalendarDays },
     { id: "payroll", label: "Payroll", icon: Banknote },
     { id: "more", label: "More", icon: Menu },
-  ];
+  ].filter((t) => pages.includes(t.id));
   const side = [
-    ...tabs.slice(0, 3),
-    { id: "users", label: "Admins", icon: UserCog },
+    ...tabs.filter((t) => t.id !== "more"),
+    { id: "kiosks", label: "Kiosks", icon: Store },
+    { id: "users", label: "Logins", icon: UserCog },
     { id: "settings", label: "Settings", icon: Cog },
     { id: "logs", label: "Activity", icon: History },
-  ];
+  ].filter((t) => pages.includes(t.id));
   const here = page === "slips" ? "payroll" : page; // the sidebar's highlighted row
 
   return (

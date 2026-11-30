@@ -1,0 +1,322 @@
+import { fmtTime, monthLabel, shiftMonth } from "./format";
+import { ordinal } from "./slip";
+
+/**
+ * The roster, as the screen needs it. A date is stored as a short code (backend/roster.gs):
+ *   "F1" full day at kiosk 1 · "M1" morning · "E2" evening · "M1,E2" both, at two kiosks · "O" off
+ * The server checks every code again on save.
+ */
+
+export const SHIFTS = [
+  { key: "F", label: "Full", short: "Full" },
+  { key: "M", label: "Morning", short: "Morn" },
+  { key: "E", label: "Evening", short: "Eve" },
+];
+export const shiftOf = (key) => SHIFTS.find((s) => s.key === key);
+
+/** "M1,E2" → { off, parts: [{ shift, kiosk }] }; null for a date not filled in. */
+export function parseDay(v) {
+  if (!v) return null;
+  if (v === "O") return { off: true, parts: [] };
+  return { off: false, parts: v.split(",").map((t) => ({ shift: t[0], kiosk: Number(t.slice(1)) })) };
+}
+
+/** What someone does at one kiosk on a date: { here: "M", away: [{ shift, kiosk }], off }. */
+export function dayAt(v, kioskId) {
+  const d = parseDay(v);
+  if (!d) return { blank: true, away: [] };
+  const here = d.parts.find((p) => p.kiosk === kioskId);
+  return { off: d.off, here: here ? here.shift : null, away: d.parts.filter((p) => p.kiosk !== kioskId) };
+}
+
+/** Half a day at one kiosk and the other half at another: splitDay("E", 2, 1) → "M1,E2". */
+export const splitDay = (shift, here, there) => (shift === "M" ? `M${here},E${there}` : `M${there},E${here}`);
+
+/**
+ * Choosing a shift here on a date that is `v`: { v, kept, instead }.
+ *
+ * Half a day here never takes away the other half at another kiosk, which would cost half a day's pay
+ * unnoticed. `kept` is the kiosk the other half is at: where they already are for that half, or for the
+ * full day, or — with the two halves changing places — for the half chosen here. `instead` is a kiosk
+ * this shift moves them from. Half of a full day at a closed kiosk can't be kept: that is a new shift.
+ */
+export function shiftHere(v, shift, kioskId, kiosks) {
+  const parts = parseDay(v)?.parts || [];
+  const away = parts.filter((p) => p.kiosk !== kioskId);
+  const open = (id) => !!kiosks.find((k) => k.id === id && k.active);
+  if (shift === "F") return { v: "F" + kioskId, kept: null, instead: away.length ? away.map((p) => p.kiosk) : [] };
+  const other = shift === "M" ? "E" : "M";
+  const same = away.find((p) => p.shift === shift);
+  const keep =
+    away.find((p) => p.shift === other) ||
+    away.find((p) => p.shift === "F" && open(p.kiosk)) ||
+    (parts.some((p) => p.kiosk === kioskId && p.shift === other) && same && open(same.kiosk) ? same : null);
+  const kept = keep ? keep.kiosk : null;
+  return {
+    v: kept ? splitDay(shift, kioskId, kept) : shift + kioskId,
+    kept,
+    instead: away.filter((p) => p.kiosk !== kept).map((p) => p.kiosk),
+  };
+}
+export const withShift = (v, shift, kioskId, kiosks) => shiftHere(v, shift, kioskId, kiosks).v;
+
+/**
+ * The time someone with half a day at each of two kiosks would be at both: { from, to }, or null. It
+ * happens when the morning at one ends after the evening at the other has started.
+ */
+export function overlap(v, kiosks) {
+  const d = parseDay(v);
+  if (!d || d.parts.length !== 2) return null;
+  const at = (shift) => kiosks.find((k) => k.id === (d.parts.find((p) => p.shift === shift) || {}).kiosk);
+  const m = at("M");
+  const e = at("E");
+  if (!m || !e) return null;
+  const from = e.mid > m.open ? e.mid : m.open;
+  const to = m.mid < e.close ? m.mid : e.close;
+  return from < to ? { from, to } : null;
+}
+
+export const overlapWords = (o) => `times overlap ${fmtTime(o.from)} – ${fmtTime(o.to)}`;
+
+// how much of a day off: 1, 0.5 for one half shift on its own, 0
+export function dayOff(v) {
+  const d = parseDay(v);
+  if (!d) return 0;
+  if (d.off) return 1;
+  return d.parts.length === 1 && d.parts[0].shift !== "F" ? 0.5 : 0;
+}
+
+// 1.5 → "1½"
+export const halves = (n) => (n % 1 ? (Math.floor(n) || "") + "½" : String(n));
+
+export function shiftHours(kiosk, shift) {
+  if (!kiosk) return "";
+  const from = shift === "E" ? kiosk.mid : kiosk.open;
+  const to = shift === "M" ? kiosk.mid : kiosk.close;
+  return `${fmtTime(from)} – ${fmtTime(to)}`;
+}
+
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Every date of a month: [{ d: 1, wd: "Tue", dow: 2 }]. */
+export function monthDates(month) {
+  const y = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({ length: n }, (_, i) => {
+    const dow = new Date(Date.UTC(y, m - 1, i + 1)).getUTCDay();
+    return { d: i + 1, wd: WD[dow], dow };
+  });
+}
+
+/** The date in the month before that fell on the same weekday, four or five weeks earlier. */
+export function copyFrom(month, d) {
+  const prev = monthDates(shiftMonth(month, -1)).length;
+  const four = d + prev - 28;
+  return four <= prev ? four : four - 7;
+}
+
+/**
+ * Who covers a kiosk on a date: { morning, evening, started }. `started` — someone works there, or all of
+ * the kiosk's own people are filled in; before that the date is just not finished, not short of people.
+ */
+export function coverage(values, kioskId) {
+  const out = { morning: false, evening: false, started: false };
+  let own = 0;
+  let blank = 0;
+  values.forEach(({ v, own: mine }) => {
+    const at = dayAt(v, kioskId);
+    if (at.here === "F" || at.here === "M") out.morning = true;
+    if (at.here === "F" || at.here === "E") out.evening = true;
+    if (mine) own++;
+    if (mine && at.blank) blank++;
+  });
+  out.started = out.morning || out.evening || (own > 0 && blank === 0);
+  return out;
+}
+
+export const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
+
+// names for the top of a column: first names, with an initial where two people share one
+export function shortNames(people) {
+  const first = people.map((p) => firstName(p.name));
+  return people.map((p, i) => {
+    const last = String(p.name || "").trim().split(/\s+/).slice(1).pop();
+    return first.filter((x) => x === first[i]).length > 1 && last ? `${first[i]} ${last[0]}` : first[i];
+  });
+}
+
+/* ---------- the roster as text, for WhatsApp ---------- */
+
+const at3 = (kiosk) => "@" + (kiosk ? kiosk.name.slice(0, 3) : "?");
+
+// one date in a kiosk's table: what they do here, else where they are
+function cellText(v, kioskId, kiosks, employed) {
+  if (!employed) return "";
+  const at = dayAt(v, kioskId);
+  if (at.blank) return "-";
+  if (at.off) return "Off";
+  if (at.here) return shiftOf(at.here).short;
+  return at3(kiosks.find((k) => k.id === at.away[0].kiosk));
+}
+
+// names cut to fit a column; two that would look the same keep the last name's initial: "SamK", "SamP"
+function fitNames(people, width) {
+  const cut = people.map((p) => firstName(p.name).slice(0, width));
+  return people.map((p, i) => {
+    if (cut.filter((x) => x === cut[i]).length === 1) return cut[i];
+    const last = String(p.name || "").trim().split(/\s+/).slice(1).pop() || String(p.emp_no);
+    return cut[i].slice(0, width - 1) + last[0];
+  });
+}
+
+/** One kiosk's month in fixed-width columns. Narrow enough for a phone with up to four people. */
+export function kioskText({ kiosk, kiosks, month, people, valueOf }) {
+  const width = people.length <= 3 ? 7 : people.length === 4 ? 6 : 5;
+  const names = fitNames(people, width - 1).map((n) => n.padEnd(width));
+  const away = people.some((p) => monthDates(month).some(({ d }) => /^@/.test(cellText(valueOf(p, d), kiosk.id, kiosks, true))));
+  const lines = monthDates(month).map(({ d, wd }) =>
+    `${String(d).padStart(2)} ${wd} ${people.map((p) => cellText(valueOf(p, d), kiosk.id, kiosks, d >= p.from && d <= p.to).padEnd(width)).join("")}`.trimEnd(),
+  );
+  return [
+    `${kiosk.name} - ${monthLabel(month)}`,
+    ...SHIFTS.map((s) => `${s.short.padEnd(4)} ${shiftHours(kiosk, s.key)}`),
+    ...(away ? ["@    at another kiosk"] : []),
+    "",
+    `       ${names.join("")}`.trimEnd(),
+    ...lines,
+  ].join("\n");
+}
+
+// one person's date in words: "Full, 8:30 AM – 9:30 PM"
+function dayWords(v, person, kiosks) {
+  const d = parseDay(v);
+  if (!d) return "-";
+  if (d.off) return "Off";
+  return d.parts
+    .map((p) => {
+      const k = kiosks.find((x) => x.id === p.kiosk);
+      return `${shiftOf(p.shift).label}, ${shiftHours(k, p.shift)}` + (p.kiosk === person.kiosk_id || !k ? "" : `, ${k.name}`);
+    })
+    .join(" + ");
+}
+
+/** One person's month, a line a date. */
+export function personText({ person, kiosks, month, valueOf }) {
+  const dates = monthDates(month).filter(({ d }) => d >= person.from && d <= person.to);
+  const home = kiosks.find((k) => k.id === person.kiosk_id);
+  const offs = dates.filter(({ d }) => dayOff(valueOf(person, d)) === 1).map(({ d }) => ordinal(d));
+  return [
+    `${person.name} - ${monthLabel(month)}`,
+    ...(home ? [home.name] : []),
+    `Off: ${offs.length ? offs.join(", ") : "none"}`,
+    "",
+    ...dates.map(({ d, wd }) => `${wd} ${d}: ${dayWords(valueOf(person, d), person, kiosks)}`),
+  ].join("\n");
+}
+
+/* ---------- and as a page to print ---------- */
+
+export function kioskTable({ kiosk, kiosks, month, people, valueOf }) {
+  return {
+    title: `${kiosk.name} – ${monthLabel(month)}`,
+    lines: [SHIFTS.map((s) => `${s.label}: ${shiftHours(kiosk, s.key)}`).join("   ·   ")],
+    head: ["Date", ...shortNames(people)],
+    rows: monthDates(month).map(({ d, wd }) => [
+      { text: `${d} ${wd}` },
+      ...people.map((p) => {
+        if (d < p.from || d > p.to) return { text: "" };
+        const at = dayAt(valueOf(p, d), kiosk.id);
+        if (at.blank) return { text: "" };
+        if (at.off) return { text: "Off", tone: "off" };
+        if (at.here) return { text: shiftOf(at.here).label, tone: at.here === "F" ? "" : "part" };
+        const k = kiosks.find((x) => x.id === at.away[0].kiosk);
+        return { text: k ? `at ${k.name}` : "", tone: "away" };
+      }),
+    ]),
+  };
+}
+
+export function personTable({ person, kiosks, month, valueOf }) {
+  const home = kiosks.find((k) => k.id === person.kiosk_id);
+  return {
+    title: `${person.name} – ${monthLabel(month)}`,
+    lines: home ? [home.name] : [],
+    head: ["Date", "Shift"],
+    rows: monthDates(month)
+      .filter(({ d }) => d >= person.from && d <= person.to)
+      .map(({ d, wd }) => {
+        const v = valueOf(person, d);
+        return [{ text: `${d} ${wd}` }, { text: v ? dayWords(v, person, kiosks) : "", tone: v === "O" ? "off" : "" }];
+      }),
+  };
+}
+
+/* ---------- changes not saved yet ---------- */
+
+// { [employee id]: { [day]: { v, was, clash } } }, kept per month until saved, so leaving the screen
+// or switching kiosk or month loses nothing
+const KEY = "ge_roster_edits_";
+
+export function loadEdits(month) {
+  try {
+    return JSON.parse(sessionStorage.getItem(KEY + month)) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function storeEdits(month, edits) {
+  try {
+    if (Object.keys(edits).length) sessionStorage.setItem(KEY + month, JSON.stringify(edits));
+    else sessionStorage.removeItem(KEY + month);
+  } catch {
+    /* private mode — the changes still live on the screen */
+  }
+}
+
+/** Other months with changes not saved yet. */
+export function otherUnsaved(month) {
+  try {
+    return Object.keys(sessionStorage)
+      .filter((k) => k.startsWith(KEY) && k !== KEY + month)
+      .map((k) => k.slice(KEY.length))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** A changed date put on top of the edits; back to what is saved, it is no edit at all. */
+export function putEdit(edits, person, day, v) {
+  const saved = person.days[day] || "";
+  const mine = { ...(edits[person.id] || {}) };
+  if (v === saved) delete mine[day];
+  else mine[day] = { v, was: saved };
+  const next = { ...edits, [person.id]: mine };
+  if (!Object.keys(mine).length) delete next[person.id];
+  return next;
+}
+
+/**
+ * The edits against freshly loaded data. One that now matches what is saved is done; one whose date was
+ * changed by someone else meanwhile is kept but marked, to be looked at before saving. Dates that can no
+ * longer be filled in (the person left, or is off the roster) go.
+ */
+export function rebaseEdits(edits, data) {
+  const next = {};
+  Object.entries(edits).forEach(([id, mine]) => {
+    const p = data.people.find((x) => x.id === Number(id));
+    if (!p) return;
+    Object.entries(mine).forEach(([day, e]) => {
+      const now = p.days[day] || "";
+      if (e.v === now || Number(day) < p.from || Number(day) > p.to) return;
+      next[id] = next[id] || {};
+      next[id][day] = now === e.was ? e : { v: e.v, was: now, clash: true };
+    });
+  });
+  return next;
+}
+
+export const editList = (edits) =>
+  Object.entries(edits).flatMap(([id, mine]) => Object.entries(mine).map(([day, e]) => ({ employee_id: Number(id), day: Number(day), v: e.v, was: e.was, clash: !!e.clash })));

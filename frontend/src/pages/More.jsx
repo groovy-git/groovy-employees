@@ -1,7 +1,7 @@
-import { UserCog, Settings, History, KeyRound, LogOut, ChevronRight, Smartphone } from "lucide-react";
+import { UserCog, Settings, History, KeyRound, LogOut, ChevronRight, Smartphone, Store } from "lucide-react";
 import { useApp } from "../store";
 import { navigate } from "../lib/router";
-import { ROLE_LABEL } from "../lib/format";
+import { ROLE_LABEL, isAdmin } from "../lib/format";
 import TopBar from "../components/TopBar";
 import { Avatar, useConfirm } from "../components/ui";
 
@@ -9,9 +9,14 @@ export default function More() {
   const { user, logout, settings } = useApp();
   const [confirm, confirmNode] = useConfirm();
   const items = [
-    { id: "users", label: "Admins", sub: "Who can log in to this app", icon: UserCog },
-    { id: "settings", label: "Settings", sub: "Company, holiday and salary rules, slip email", icon: Settings },
-    { id: "logs", label: "Activity log", sub: "Who did what", icon: History },
+    ...(isAdmin(user)
+      ? [
+          { id: "kiosks", label: "Kiosks", sub: "Names and timings, for the roster", icon: Store },
+          { id: "users", label: "Logins", sub: "Admins and managers who can log in", icon: UserCog },
+          { id: "settings", label: "Settings", sub: "Company, holiday and salary rules, slip email", icon: Settings },
+          { id: "logs", label: "Activity log", sub: "Who did what", icon: History },
+        ]
+      : []),
     { id: "account", label: "My account", sub: "Change password", icon: KeyRound },
   ];
 
@@ -26,7 +31,7 @@ export default function More() {
           <div className="grow">
             <div className="bold serif" style={{ fontSize: 17 }}>{user.name}</div>
             <div className="small muted">
-              {ROLE_LABEL[user.role] || "Admin"} · {user.email}
+              {ROLE_LABEL[user.role] || "No role"} · {user.email}
             </div>
           </div>
         </div>

@@ -14,6 +14,40 @@ function runTests() {
             results.push("PASS " + name);
         }
     };
+    // the roster: one date
+    eq("roster: full day", cleanDay_("F1"), "F1");
+    eq("roster: morning before evening", cleanDay_("E2,M1"), "M1,E2");
+    eq("roster: both halves at one kiosk are the full day", cleanDay_("M3,E3"), "F3");
+    eq("roster: off", cleanDay_(" O "), "O");
+    eq("roster: cleared", cleanDay_(null), "");
+    eq("roster: nonsense", ["X1", "F", "F1,M1", "M1,M2", "O,F1", "M1,E1,E2", "F0", "F1,", "{}"].map(cleanDay_), [null, null, null, null, null, null, null, null, null]);
+    eq("roster: what is a day off", ["F1", "M1,E2", "M1", "E1", "O", "", undefined].map(dayOff_), [0, 0, 0.5, 0.5, 1, 0, 0]);
+
+    // the roster as a slip's marks: whole offs use the paid ones first, then the half shifts
+    const wk = { from: 1, to: 5 };
+    eq("marks: within the paid offs", rosterMarks_({ 1: "O", 2: "F1", 3: "M1", 4: "F1", 5: "F1" }, wk, 2), { marks: { 1: "paid", 3: "paid_half" }, off: 1, half: 1, blank: 0 });
+    eq("marks: beyond them", rosterMarks_({ 1: "O", 2: "O", 3: "E1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "paid", 2: "unpaid", 3: "unpaid_half" }, off: 2, half: 1, blank: 0 });
+    eq("marks: the off is paid before an earlier half shift", rosterMarks_({ 1: "M1", 2: "O", 3: "M1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "unpaid_half", 2: "paid", 3: "unpaid_half" }, off: 1, half: 2, blank: 0 });
+    eq("marks: half a paid off goes to a half shift", rosterMarks_({ 1: "M1", 2: "O", 3: "M1", 4: "O", 5: "F1" }, wk, 1.5), { marks: { 1: "paid_half", 2: "paid", 3: "unpaid_half", 4: "unpaid" }, off: 2, half: 2, blank: 0 });
+    eq("marks: no paid offs", rosterMarks_({ 1: "O", 2: "M1", 3: "F1", 4: "F1", 5: "F1" }, wk, 0), { marks: { 1: "unpaid", 2: "unpaid_half" }, off: 1, half: 1, blank: 0 });
+    eq("marks: blank dates are counted", rosterMarks_({ 1: "O" }, wk, 2), { marks: { 1: "paid" }, off: 1, half: 0, blank: 4 });
+    eq("marks: only the days employed", rosterMarks_({ 1: "O", 4: "O", 5: "F1" }, { from: 4, to: 5 }, 2), { marks: { 4: "paid" }, off: 1, half: 0, blank: 0 });
+    eq("marks: skipped dates count as worked", rosterMarks_({ 1: "O", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1, { 1: "event" }), { marks: { 2: "paid" }, off: 1, half: 0, blank: 0 });
+    // whatever the roster, the slip's own rules accept it
+    let odd = 0;
+    for (let n = 0; n < 243; n++) {
+        const days = {};
+        for (let d = 1, x = n; d <= 5; d++, x = Math.floor(x / 3)) days[d] = ["F1", "M1", "O"][x % 3];
+        [0, 0.5, 1, 1.5, 2, 3].forEach((h) => {
+            try {
+                checkOff_(countsFromMarks_(rosterMarks_(days, wk, h).marks), h);
+            } catch (e) {
+                odd++;
+            }
+        });
+    }
+    eq("marks: 1,458 rosters all keep to the slip's rules", odd, 0);
+
     const line = (c, category) => c.items.filter((i) => i.category === category)[0] || null;
 
     // ₹15,000 a month, ÷ 30 = ₹500 a day, one paid holiday

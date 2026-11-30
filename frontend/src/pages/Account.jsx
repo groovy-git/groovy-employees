@@ -39,7 +39,7 @@ export default function Account() {
           <div>
             <div className="bold serif" style={{ fontSize: 17 }}>{user.name}</div>
             <div className="small muted">
-              {ROLE_LABEL[user.role] || "Admin"} · {user.email}
+              {ROLE_LABEL[user.role] || "No role"} · {user.email}
             </div>
           </div>
         </div>

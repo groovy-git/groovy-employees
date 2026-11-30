@@ -59,5 +59,13 @@ export function useCachedFetch(key, run, deps, onError) {
   }, [key, nonce, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
-  return { data, loading, reload };
+  // an answer that came another way — a save returns the fresh list, say
+  const put = useCallback(
+    (d) => {
+      setData(d);
+      write(key, d);
+    },
+    [key],
+  );
+  return { data, loading, reload, put };
 }

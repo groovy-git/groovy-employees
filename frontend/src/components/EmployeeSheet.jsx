@@ -6,7 +6,7 @@ import { istDate } from "../lib/format";
 import { Button, DateField, Field, MoneyInput, Seg, Sheet, useConfirm } from "./ui";
 import { LineList } from "./Lines";
 
-export const NEW_EMPLOYEE = { emp_no: "", name: "", designation: "", location: "", dob: "", doj: "", phone: "", alt_phone: "", email: "", address: "", pay_type: "monthly", base_salary: "", day_rate: "", paid_holidays: "", recurring: [], notes: "" };
+export const NEW_EMPLOYEE = { emp_no: "", name: "", designation: "", location: "", dob: "", doj: "", phone: "", alt_phone: "", email: "", address: "", pay_type: "monthly", base_salary: "", day_rate: "", paid_holidays: "", kiosk_id: 0, recurring: [], notes: "" };
 
 // values already used, offered as you type so "Kondhwa" is not also "kondhwa" and "Kondwa"
 function Suggest({ id, values }) {
@@ -30,6 +30,19 @@ export default function EmployeeSheet({ e, all = [], onClose, onSaved }) {
   const [leaving, setLeaving] = useState(null);
   const [confirm, confirmNode] = useConfirm();
   useEffect(() => setF(e || {}), [e]);
+  const [kiosks, setKiosks] = useState([]);
+  const open = !!e;
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    // if this fails the choice shows only the kiosk they have, and saving keeps it
+    api("listKiosks")
+      .then((r) => live && setKiosks(r.data))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [open]);
   if (!e) return null;
   const set = (k) => (ev) => setF({ ...f, [k]: ev.target.value });
   const salaryDays = Number(settings.salary_days) || 30;
@@ -94,6 +107,20 @@ export default function EmployeeSheet({ e, all = [], onClose, onSaved }) {
         <input className="input" list="ge-locations" value={f.location || ""} onChange={set("location")} placeholder="Kiosk or office" autoCapitalize="words" />
       </Field>
       <Suggest id="ge-locations" values={all.map((x) => x.location)} />
+      <Field label="Kiosk, for the roster" hint={f.kiosk_id ? "They are on this kiosk's roster. They can still be given shifts at another one." : "Choose one to put them on the roster. Add kiosks in More → Kiosks."}>
+        <select className="input" value={String(f.kiosk_id || 0)} onChange={(ev) => setF({ ...f, kiosk_id: Number(ev.target.value) })}>
+          <option value="0">Not on the roster</option>
+          {kiosks
+            .filter((k) => k.active || k.id === e.kiosk_id)
+            .map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name}
+                {k.active ? "" : " (closed)"}
+              </option>
+            ))}
+          {f.kiosk_id > 0 && !kiosks.some((k) => k.id === f.kiosk_id) && <option value={f.kiosk_id}>{e.kiosk_name || "Current kiosk"}</option>}
+        </select>
+      </Field>
 
       <div className="field">
         <label>Paid</label>

@@ -32,7 +32,7 @@ export default function Login() {
       <img className="logo" src="./logo.svg" alt="Groovy" />
       <div className="tagline">Groovy Employees</div>
       <form className="card" onSubmit={submit}>
-        <h2 style={{ marginBottom: 16 }}>Admin login</h2>
+        <h2 style={{ marginBottom: 16 }}>Log in</h2>
         <Field label="Email">
           <input className="input" type="email" autoComplete="username" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>

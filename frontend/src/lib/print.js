@@ -14,6 +14,31 @@ export function slipPrintHtml(text, title) {
   </style></head><body><pre>${esc(text)}</pre></body></html>`;
 }
 
+/**
+ * A page with a heading, a few lines and one table, to print on a sheet of A4 — the roster. Every text
+ * is escaped here; `rows` are arrays of { text, tone }, tone being "off", "part" or "away".
+ */
+export function tablePrintHtml({ title, lines = [], head, rows }) {
+  const cell = (c) => `<td class="${c.tone || ""}">${esc(c.text)}</td>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { font-family: Helvetica, Arial, sans-serif; font-size: 11px; color: #000; }
+    h1 { font-size: 17px; margin-bottom: 3px; }
+    p { margin-bottom: 2px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; table-layout: fixed; }
+    th, td { border: 1px solid #999; padding: 3px 5px; text-align: center; height: 7mm; }
+    th { background: #efe6dd; }
+    th:first-child, td:first-child { text-align: left; white-space: nowrap; width: 20mm; }
+    td.off { background: #ddd; font-weight: bold; }
+    td.part { font-style: italic; }
+    td.away { color: #777; }
+    tr { page-break-inside: avoid; }
+  </style></head><body><h1>${esc(title)}</h1>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}
+  <table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+  <tbody>${rows.map((r) => `<tr>${r.map(cell).join("")}</tr>`).join("")}</tbody></table></body></html>`;
+}
+
 // An iPhone/iPad *browser tab* (every browser there is Apple's WebKit, Chrome too) ignores printing a
 // hidden frame and prints the app screen instead, so there the slip opens as a page of its own and prints
 // itself. The installed app, Android and computers keep the hidden frame, which prints the slip there.
@@ -83,7 +108,7 @@ export const whatsappText = (text) => "```" + text + "```";
 
 export function whatsappLink(phone, text) {
   const p = String(phone || "").replace(/\D/g, "").replace(/^0+/, "");
-  const to = p.length === 10 ? "91" + p : p;
+  const to = p.length === 10 ? "91" + p : p; // no number: WhatsApp asks who to send it to
   return `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 }
 

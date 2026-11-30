@@ -13,9 +13,9 @@ const APP = {
     KIOSK_FOLDER: "Groovy Kiosk", // Setup puts the home folder beside this one
 };
 
-// one role for now: everyone who can log in is an admin. Kept as a list (and a column on Users) so a
-// second role is one entry here and one list in api.gs.
-const ROLES = ["owner"];
+// "owner" is an admin: everything, salaries included. "manager" makes the roster and sees nothing else.
+// What each may call is decided in api.gs, on the server, whatever the app shows.
+const ROLES = ["owner", "manager"];
 
 const SCHEMA = {
     Users: {
@@ -69,6 +69,8 @@ const SCHEMA = {
         // their own paid holidays a month, e.g. "2". Text, not a number, so that blank — use the number in
         // Settings — stays apart from "0" (no paid holidays at all).
         paid_holidays: "s",
+        // the kiosk they work at, which puts them on that kiosk's roster. 0 = not on the roster
+        kiosk_id: "n",
     },
     Salary_Slips: {
         id: "n",
@@ -125,6 +127,32 @@ const SCHEMA = {
         amount: "n",
         sort: "n",
         auto: "n", // 1 = made from the days off (unpaid leave / holiday not taken), not typed in
+    },
+    // where the salespeople work. A full shift is open to close; a morning is open to mid, an evening
+    // mid to close. Never deleted (old rosters refer to them), only closed.
+    Kiosks: {
+        id: "n",
+        name: "s",
+        open: "s", // "08:30"
+        mid: "s", // when a morning ends and an evening starts
+        close: "s",
+        active: "n",
+        created_at: "d",
+        updated_at: "d",
+    },
+    // one row per person per month
+    Roster: {
+        id: "n",
+        month: "s", // yyyy-MM
+        employee_id: "n",
+        // {"1":"F1","2":"O","3":"M1","4":"M1,E2"} — F full, M morning, E evening, each with the kiosk's id;
+        // O is an off. A date that isn't there hasn't been filled in.
+        days: "j",
+        // paid offs for this month alone, e.g. "3". Blank = the number on their profile (or in Settings)
+        offs: "s",
+        updated_by: "n",
+        updated_by_name: "s",
+        updated_at: "d",
     },
     Activity_Logs: {
         id: "n",

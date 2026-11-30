@@ -1,6 +1,6 @@
 /**
  * Auth: salted SHA-256 passwords, server-side sessions (CacheService + Sessions sheet),
- * login throttling, OTP password reset, admin logins.
+ * login throttling, OTP password reset, logins and their roles.
  */
 
 function hashPwd_(pwd, salt) {
@@ -53,7 +53,7 @@ function authenticate_(token) {
     const user = findBy_("Users", "id", Number(uid));
     if (!user || !user.active) {
         cache.remove("s_" + token);
-        fail_("Account inactive. Contact another admin.", "AUTH_EXPIRED");
+        fail_("Account inactive. Contact an admin.", "AUTH_EXPIRED");
     }
     return { user, token };
 }
@@ -89,7 +89,7 @@ function apiLogin_(p) {
         cache.put(fk, String(fails + 1), 600);
         fail_("Invalid email or password");
     }
-    if (!u.active) fail_("Account inactive. Contact another admin.");
+    if (!u.active) fail_("Account inactive. Contact an admin.");
     cache.remove(fk);
 
     const token = withLock_(() => {
@@ -122,7 +122,7 @@ function apiForgotPassword_(p) {
     // with it. Cache entries cap out at 6 hours, hence the window.
     const dayKey = "otp_day_" + email;
     const sentToday = num_(cache.get(dayKey), 0);
-    if (sentToday >= 10) fail_("Too many reset requests. Please try later or ask another admin.");
+    if (sentToday >= 10) fail_("Too many reset requests. Please try later or ask an admin.");
     cache.put("otp_sent_" + email, "1", 60);
     cache.put(dayKey, String(sentToday + 1), 21600);
 
@@ -202,7 +202,11 @@ function apiChangePassword_(p, ctx) {
     });
 }
 
-/* ---------- admin logins ---------- */
+/* ---------- logins ---------- */
+
+function roleLabel_(role) {
+    return role === "owner" ? "Admin" : role === "manager" ? "Manager" : String(role || "no role");
+}
 
 function apiListUsers_(p, ctx) {
     return { data: rows_("Users").map((u) => Object.assign(publicUser_(u), { created_at: u.created_at })) };
@@ -211,7 +215,10 @@ function apiListUsers_(p, ctx) {
 function apiSaveUser_(p, ctx) {
     const name = str_(p.name);
     const email = str_(p.email).toLowerCase();
-    const role = ROLES.indexOf(str_(p.role)) >= 0 ? str_(p.role) : ROLES[0];
+    // never guessed: a login made an admin by accident would see every salary
+    const role = str_(p.role);
+    if (role && ROLES.indexOf(role) < 0) fail_("Choose Admin or Manager");
+    if (!p.id && !role) fail_("Choose Admin or Manager for this login");
     if (!name) fail_("Name is required");
     if (!EMAIL_RE_.test(email)) fail_("Valid email is required");
 
@@ -222,19 +229,22 @@ function apiSaveUser_(p, ctx) {
             const u = findBy_("Users", "id", Number(p.id));
             if (!u) fail_("Login not found");
             if (dup && dup.id !== u.id) fail_("Email already in use");
+            const was = u.role;
+            if (role && role !== was && u.id === ctx.user.id) fail_("You cannot change your own role");
             u.name = name;
             u.email = email;
             u.phone = str_(p.phone);
-            u.role = role;
+            if (role) u.role = role; // not sent (an app from before there were roles): they keep theirs
             if (p.password) {
                 validatePassword_(p.password);
                 u.salt = newSalt_();
                 u.pwd_hash = hashPwd_(String(p.password), u.salt);
-                endUserSessions_(u.id, u.id === ctx.user.id ? ctx.token : undefined);
             }
+            // a new role starts with a new login, so no screen or figure from the old one stays open
+            if (p.password || u.role !== was) endUserSessions_(u.id, u.id === ctx.user.id ? ctx.token : undefined);
             u.updated_at = now;
             updateRows_("Users", [u]);
-            log_(ctx, "UPDATE", "Users", u.id, name);
+            log_(ctx, "UPDATE", "Users", u.id, name + (u.role !== was ? " — " + roleLabel_(was) + " → " + roleLabel_(u.role) : ""));
             return { message: "Login updated", data: publicUser_(u) };
         }
         if (dup) fail_("Email already in use");
@@ -246,7 +256,7 @@ function apiSaveUser_(p, ctx) {
             created_at: now, updated_at: now,
         };
         appendRows_("Users", [u]);
-        log_(ctx, "CREATE", "Users", u.id, name);
+        log_(ctx, "CREATE", "Users", u.id, name + " — " + roleLabel_(role));
         return { message: "Login added", data: publicUser_(u) };
     });
 }

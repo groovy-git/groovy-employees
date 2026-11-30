@@ -109,4 +109,16 @@ export function initials(name) {
 // plural("slip", 1) → "1 slip", plural("slip", 3) → "3 slips"
 export const plural = (word, n) => `${n} ${word}${Number(n) === 1 ? "" : "s"}`;
 
-export const ROLE_LABEL = { owner: "Admin" };
+export const ROLE_LABEL = { owner: "Admin", manager: "Manager" };
+
+// admins see everything; anyone else only the roster. This is for what the app shows: the server
+// decides for itself what each login may read or change.
+export const isAdmin = (user) => !!user && user.role === "owner";
+
+// "15:00" → "3:00 PM"
+export function fmtTime(t) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(t || ""));
+  if (!m) return "";
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+}

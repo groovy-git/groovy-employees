@@ -436,3 +436,47 @@ a.btn { text-decoration: none; }
 .part-month { margin: -4px 0 12px; padding: 9px 12px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--charcoal); }
 .part-month .link-btn { padding: 0 2px; }
 .days-sum.bad-text { color: var(--bad); }
+
+/* the roster: dates down, people across. The names stay under the top bar, the dates at the left. */
+.part-month.same { background: var(--ok-soft); }
+.roster-wrap { margin-top: 10px; }
+.roster-wrap.wide { overflow: auto; max-height: 72dvh; border-radius: var(--r); box-shadow: var(--shadow); }
+table.roster { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; background: #fff; border-radius: var(--r); box-shadow: var(--shadow); }
+.roster-wrap.wide table.roster { width: max-content; min-width: 100%; border-radius: 0; box-shadow: none; }
+.roster th, .roster td { padding: 2px; border-bottom: 1px solid var(--line); }
+.roster thead th { position: sticky; top: calc(var(--top-h) + var(--safe-t)); z-index: 5; background: var(--cream); padding: 0; border-bottom: 2px solid var(--brown); }
+.roster-wrap.wide thead th { top: 0; }
+.roster .rd { width: 66px; text-align: left; font-weight: 500; font-size: 13px; padding: 2px 4px 2px 8px; color: var(--charcoal); background: #fff; position: sticky; left: 0; z-index: 4; }
+.roster thead .rd { z-index: 6; background: var(--cream); }
+.roster .rd > span { display: block; white-space: nowrap; }
+.roster .rd small { display: block; font-size: 9.5px; font-weight: 700; color: var(--bad); line-height: 1.1; white-space: nowrap; }
+.roster .sun .rd { color: var(--bad); }
+.roster .today td, .roster .today .rd { background: var(--gold-soft); }
+.roster .today .rd { box-shadow: inset 3px 0 0 var(--gold-dark); }
+.roster-wrap.wide .rp { width: 84px; }
+.roster .rp button { width: 100%; min-height: 48px; border: 0; background: none; padding: 4px 2px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--brown); font-weight: 700; font-size: 13.5px; min-width: 0; }
+.roster .rp button > span { max-width: 100%; text-decoration: underline; text-decoration-color: var(--gold-dark); text-underline-offset: 3px; }
+.roster .rp small { font-size: 10.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.roster .rp small.bad-text { color: var(--bad); }
+.rc {
+  width: 100%; min-height: 44px; padding: 2px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; font-size: 13px; font-weight: 700; position: relative;
+}
+.rc small { font-size: 9.5px; font-weight: 600; max-width: 100%; }
+.rc-F { background: var(--gold-soft); border-color: #f0dc98; color: var(--brown-dark); }
+.rc-M { background: linear-gradient(to bottom, var(--gold-soft) 50%, #fff 50%); border: 1px dashed var(--gold-dark); color: var(--brown-dark); }
+.rc-E { background: linear-gradient(to bottom, #fff 50%, var(--gold-soft) 50%); border: 1px dashed var(--gold-dark); color: var(--brown-dark); }
+.rc-O { background: var(--ok-soft); border-color: #b9dcbb; color: var(--ok); }
+.rc.over { background: var(--bad-soft); border-color: #f2c1bc; color: var(--bad); }
+.rc-away { background: #f4f1ed; border-color: var(--line); color: var(--muted); font-weight: 600; }
+.rc-blank { background: #fff; border: 1px dashed var(--line); color: #c9bfb3; }
+.rc-out { background: repeating-linear-gradient(45deg, var(--cream), var(--cream) 4px, #fff 4px, #fff 8px); opacity: .5; cursor: default; }
+/* not saved yet; changed by someone else meanwhile */
+.rc.edited::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--brown); }
+.rc.clash { outline: 2px solid var(--bad); outline-offset: -2px; }
+.sw.rc-F, .sw.rc-M, .sw.rc-E, .sw.rc-O, .sw.rc-blank { width: 26px; height: 20px; }
+.roster-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; color: var(--charcoal); }
+.week-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.week-pick button { min-height: 44px; border-radius: 8px; border: 1.5px solid var(--line); background: #fff; font-weight: 700; font-size: 13px; color: var(--muted); cursor: pointer; padding: 0; }
+.week-pick button.on { background: var(--brown); border-color: var(--brown); color: #fff; }
+.cal-opt small.bad-text { color: var(--bad); font-weight: 700; }

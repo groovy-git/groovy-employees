@@ -5,7 +5,8 @@
  * comes from the server-side session, never from the request.
  */
 
-const A_ = ["owner"]; // everyone who can log in today; a second role gets its own list here
+const A_ = ["owner"]; // admins only: everything that shows or changes pay, people, settings or logins
+const R_ = ["owner", "manager"]; // the roster, and what any login needs. Nothing on this list returns pay.
 
 // built lazily: Apps Script evaluates files in load order, so top-level code
 // must not reference functions from other files
@@ -20,10 +21,10 @@ function actions_() {
     resetPassword: { fn: apiResetPassword_, public: true },
 
     // session
-    bootstrap: { fn: apiBootstrap_, roles: A_ },
-    me: { fn: apiMe_, roles: A_ },
-    logout: { fn: apiLogout_, roles: A_ },
-    changePassword: { fn: apiChangePassword_, roles: A_ },
+    bootstrap: { fn: apiBootstrap_, roles: R_ },
+    me: { fn: apiMe_, roles: R_ },
+    logout: { fn: apiLogout_, roles: R_ },
+    changePassword: { fn: apiChangePassword_, roles: R_ },
     dashboard: { fn: apiDashboard_, roles: A_ },
 
     // employees
@@ -31,6 +32,14 @@ function actions_() {
     saveEmployee: { fn: apiSaveEmployee_, roles: A_ },
     setEmployeeStatus: { fn: apiSetEmployeeStatus_, roles: A_ },
     deleteEmployee: { fn: apiDeleteEmployee_, roles: A_ },
+
+    // roster
+    getRoster: { fn: apiGetRoster_, roles: R_ },
+    saveRoster: { fn: apiSaveRoster_, roles: R_ },
+    setRosterOffs: { fn: apiSetRosterOffs_, roles: A_ }, // how many offs are paid is pay
+    listKiosks: { fn: apiListKiosks_, roles: A_ },
+    saveKiosk: { fn: apiSaveKiosk_, roles: A_ },
+    toggleKiosk: { fn: apiToggleKiosk_, roles: A_ },
 
     // salary slips
     listMonth: { fn: apiListMonth_, roles: A_ },
@@ -44,6 +53,7 @@ function actions_() {
     emailSlip: { fn: apiEmailSlip_, roles: A_ },
     emailMonth: { fn: apiEmailMonth_, roles: A_ },
     saveSlipPdf: { fn: apiSaveSlipPdf_, roles: A_ },
+    fillSlipFromRoster: { fn: apiFillSlipFromRoster_, roles: A_ },
 
     // logins, settings, log
     listUsers: { fn: apiListUsers_, roles: A_ },
@@ -71,7 +81,7 @@ function doPost(e) {
 // retry after Google loses one, not long enough to hand anyone stale figures
 const READ_ACTIONS_ = {
     bootstrap: 1, me: 1, ping: 1, dashboard: 1, listEmployees: 1, listMonth: 1, getSlip: 1, employeeSlips: 1,
-    listUsers: 1, getSettings: 1, listLogs: 1,
+    listUsers: 1, getSettings: 1, listLogs: 1, getRoster: 1, listKiosks: 1,
 };
 
 /**
@@ -144,5 +154,5 @@ function dispatch_(req) {
 }
 
 function apiBootstrap_(p, ctx) {
-    return { data: { user: publicUser_(ctx.user), settings: publicSettings_() } };
+    return { data: { user: publicUser_(ctx.user), settings: publicSettings_(ctx.user) } };
 }

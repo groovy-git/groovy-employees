@@ -84,7 +84,7 @@ check("setup created the admin", !!pwd, setupMsg);
 check("setup made the folder beside Groovy Kiosk", pathOf(env.drive.sheetFile) === "My Drive/GBG/Groovy Employees/Groovy Employees Data", pathOf(env.drive.sheetFile));
 check("setup says where the folder went", /created beside Groovy Kiosk, and this sheet was moved into it/.test(setupMsg), setupMsg);
 check("setup: folder is private", /Folder access: only you/.test(setupMsg), setupMsg);
-check("setup created every tab", ["Users", "Sessions", "Settings", "Employees", "Salary_Slips", "Slip_Items", "Activity_Logs"].every((n) => env.ss.getSheetByName(n)));
+check("setup created every tab", ["Users", "Sessions", "Settings", "Employees", "Salary_Slips", "Slip_Items", "Kiosks", "Roster", "Activity_Logs"].every((n) => env.ss.getSheetByName(n)));
 check("setup: monthly backup + nightly maintenance timers", env.triggers.map((t) => t.fn).sort().join() === "monthlyBackup,nightlyMaintenance", env.triggers.map((t) => t.fn));
 ctx.setupSheets(); // safe to repeat
 const again = env.alerts.pop();
@@ -118,9 +118,11 @@ check("company name", boot.settings.business_name === "Groovy Business Group", b
 check("defaults: 30 days, 1 paid holiday, rupees", boot.settings.salary_days === "30" && boot.settings.paid_holidays === "1" && boot.settings.currency_symbol === "₹", boot.settings);
 
 // a second admin, password change, deactivation
-ok(call("saveUser", { name: "Sana", email: "sana@gbg.in", password: "secret1" }, T), "add admin");
-refused(call("saveUser", { name: "Dup", email: "sana@gbg.in", password: "secret1" }, T), "duplicate login email", /already in use/);
-refused(call("saveUser", { name: "Short", email: "short@gbg.in", password: "123" }, T), "short password", /at least 6/);
+refused(call("saveUser", { name: "Sana", email: "sana@gbg.in", password: "secret1" }, T), "a login without a role is refused, never made an admin", /Choose Admin or Manager/);
+refused(call("saveUser", { name: "Sana", email: "sana@gbg.in", password: "secret1", role: "boss" }, T), "unknown role refused", /Choose Admin or Manager/);
+ok(call("saveUser", { name: "Sana", email: "sana@gbg.in", password: "secret1", role: "owner" }, T), "add admin");
+refused(call("saveUser", { name: "Dup", email: "sana@gbg.in", password: "secret1", role: "owner" }, T), "duplicate login email", /already in use/);
+refused(call("saveUser", { name: "Short", email: "short@gbg.in", password: "123", role: "owner" }, T), "short password", /at least 6/);
 const T2 = ok(call("login", { email: "sana@gbg.in", password: "secret1" }), "second admin login").token;
 const sana = ok(call("listUsers", {}, T), "list admins").find((u) => u.email === "sana@gbg.in");
 refused(call("toggleUser", { id: login.user.id }, T), "cannot deactivate yourself", /yourself/);
@@ -507,7 +509,7 @@ check("the wrong word changes nothing", env.alerts.pop() === "Nothing was change
 answer("RESET", "cancel");
 ctx.resetAllData();
 check("Cancel changes nothing", env.alerts.pop() === "Nothing was changed." && count("Employees") === 1);
-check("the box says what goes and what stays", /every employee, every salary slip/.test(run("__asked")) && /Kept: the admin logins/.test(run("__asked")) && /saved in Back_up first/.test(run("__asked")), run("__asked"));
+check("the box says what goes and what stays", /every employee, every salary slip/.test(run("__asked")) && /Kept: the logins/.test(run("__asked")) && /saved in Back_up first/.test(run("__asked")), run("__asked"));
 answer(" RESET ", "ok");
 ctx.resetAllData();
 const done = env.alerts.pop();
@@ -913,27 +915,31 @@ run(`SpreadsheetApp.getUi = () => { throw new Error("no UI in tests"); }`);
     // take the new columns out of the schema, set up, and add data the way the previous version did
     const old = createEnv();
     const oldRun = (code) => vm.runInContext(code, old.ctx);
-    oldRun(`var __new = { Employees: ["pay_type", "day_rate", "alt_phone", "paid_holidays"], Salary_Slips: ["pay_type", "event_days", "event_rate", "paid_off", "paid_half", "unpaid_off", "unpaid_half", "day_marks", "from_day", "to_day"] }; var __types = {};
+    oldRun(`var __tabs = {}; ["Kiosks", "Roster"].forEach((t) => { __tabs[t] = SCHEMA[t]; delete SCHEMA[t]; });
+        var __new = { Employees: ["pay_type", "day_rate", "alt_phone", "paid_holidays", "kiosk_id"], Salary_Slips: ["pay_type", "event_days", "event_rate", "paid_off", "paid_half", "unpaid_off", "unpaid_half", "day_marks", "from_day", "to_day"] }; var __types = {};
         Object.keys(__new).forEach((t) => __new[t].forEach((k) => { __types[t + "." + k] = SCHEMA[t][k]; delete SCHEMA[t][k]; }));
         var __w = [Object.keys(SCHEMA.Employees).length, Object.keys(SCHEMA.Salary_Slips).length]; // how wide the old tabs are`);
     old.ctx.setupSheets();
     const t = old.call("login", { email: "owner@groovy.test", password: /Password: (\S+)/.exec(old.alerts.pop())[1] }).data.token;
     const asha = ok(old.call("saveEmployee", { emp_no: 3, name: "Asha Khan", designation: "Salesperson Kiosk", doj: "2024-01-12", base_salary: 15000 }, t), "old version: add an employee");
+    // the code here is today's, which looks at the roster: an old sheet had none
+    oldRun(`var __row = rosterRow_; rosterRow_ = () => null;`);
     const slip = ok(old.call("saveSlip", { employee_id: asha.id, month: "2026-09", days_off: 3 }, t), "old version: a slip");
     ok(old.call("finalizeSlip", { id: slip.slip.id }, t), "old version: finalize");
     const snapshot = `resetReqCache_(), JSON.stringify([sheet_("Employees").getRange(2, 1, 1, __w[0]).getValues(), sheet_("Salary_Slips").getRange(2, 1, 1, __w[1]).getValues()])`;
     const before = oldRun(snapshot);
 
     // the new code arrives
-    oldRun(`Object.keys(__new).forEach((t) => __new[t].forEach((k) => (SCHEMA[t][k] = __types[t + "." + k])));`);
+    oldRun(`rosterRow_ = __row; Object.keys(__tabs).forEach((t) => (SCHEMA[t] = __tabs[t])); Object.keys(__new).forEach((t) => __new[t].forEach((k) => (SCHEMA[t][k] = __types[t + "." + k])));`);
     check("before Setup is run, the app says to run it", old.call("listEmployees", {}, t).code === "SETUP" && /run Groovy Employees → 1\. Setup/.test(old.call("listMonth", { month: "2026-09" }, t).message));
     old.ctx.setupSheets();
     const said = old.alerts.pop();
-    check("Setup adds the columns and says so", /Employees \(\+pay_type, day_rate, alt_phone, paid_holidays\)/.test(said) && /Salary_Slips \(\+pay_type, event_days, event_rate, paid_off, paid_half, unpaid_off, unpaid_half, day_marks, from_day, to_day\)/.test(said), said);
+    check("Setup adds the roster's tabs", /Kiosks/.test(said) && /Roster/.test(said) && !!old.ss.getSheetByName("Kiosks") && !!old.ss.getSheetByName("Roster"), said);
+    check("Setup adds the columns and says so", /Employees \(\+pay_type, day_rate, alt_phone, paid_holidays, kiosk_id\)/.test(said) && /Salary_Slips \(\+pay_type, event_days, event_rate, paid_off, paid_half, unpaid_off, unpaid_half, day_marks, from_day, to_day\)/.test(said), said);
     check("the rows already there are untouched", oldRun(snapshot) === before && before.length > 200);
     const e = ok(old.call("listEmployees", {}, t), "list after Setup")[0];
     check("an employee from before is on a monthly salary", e.pay_type === "monthly" && e.day_rate === 0 && e.base_salary === 15000, e);
-    check("with no second number, and the usual paid holidays", e.alt_phone === "" && e.paid_holidays === "", e);
+    check("with no second number, the usual paid holidays, and not on the roster", e.alt_phone === "" && e.paid_holidays === "" && e.kiosk_id === 0 && ok(old.call("getRoster", { month: "2026-09" }, t), "roster").people.length === 0, e);
     const d = ok(old.call("getSlip", { id: slip.slip.id }, t), "the old slip");
     check("its days off are split by kind, paid first", [d.slip.paid_off, d.slip.paid_half, d.slip.unpaid_off, d.slip.unpaid_half].join() === "1,0,2,0" && JSON.stringify(d.slip.day_marks) === "{}" && d.auto.holiday_amount === 0, d.slip);
     check("the old slip reads as it did", d.slip.pay_type === "monthly" && d.slip.event_days === 0 && d.slip.net_salary === 14000 && /Base salary +₹15,000/.test(d.text) && /Days off : 3/.test(d.text) && !/Event pay/.test(d.text), d.text);
@@ -943,6 +949,244 @@ run(`SpreadsheetApp.getUi = () => { throw new Error("no UI in tests"); }`);
     check("a new slip for them works, with the paid holidays from Settings", s2.net_salary === 15600 && s2.paid_holidays === 1, s2);
     check("the old slip has no days block", !/Number of days/.test(d.text) && d.slip.month_days === "" && d.slip.worked_days === "", d.slip);
     check("a new slip has one", /Number of days : 31\n/.test(ok(old.call("getSlip", { id: s2.id }, t), "the new slip").text));
+}
+
+/* ================= managers, kiosks and the roster ================= */
+{
+    const ro = createEnv();
+    ro.ctx.setupSheets();
+    const pw = /Password: (\S+)/.exec(ro.alerts.pop())[1];
+    const rrun = (code) => vm.runInContext(code, ro.ctx);
+    const A = ro.call("login", { email: "owner@groovy.test", password: pw }).data;
+    const a = (action, payload) => ro.call(action, payload, A.token);
+    ok(a("saveUser", { name: "Meera", email: "meera@gbg.in", password: "secret1", role: "manager" }), "add a manager");
+    const M0 = ok(ro.call("login", { email: "meera@gbg.in", password: "secret1" }), "manager login");
+    const m = (action, payload) => ro.call(action, payload, M0.token);
+    check("the manager's role", M0.user.role === "manager");
+
+    // ---- kiosks ----
+    const kon = ok(a("saveKiosk", { name: " Kondhwa ", open: "08:30", close: "21:30" }), "add a kiosk");
+    check("the half shifts change halfway", kon.mid === "15:00" && kon.name === "Kondhwa" && kon.active === 1, kon);
+    const kal = ok(a("saveKiosk", { name: "Kalyani Nagar", open: "11:30", close: "21:30" }), "add the other kiosk");
+    check("11:30 to 9:30 changes at 4:30", kal.mid === "16:30", kal);
+    check("times stay text in the sheet", rrun("resetReqCache_(), rows_('Kiosks')[0].open") === "08:30");
+    refused(a("saveKiosk", { name: "kondhwa", open: "09:00", close: "21:00" }), "a second kiosk of that name", /already a kiosk called Kondhwa/);
+    refused(a("saveKiosk", { name: "X", open: "21:30", close: "08:30" }), "closing before opening", /after opening/);
+    refused(a("saveKiosk", { name: "X", open: "8.30", close: "21:30" }), "not a time", /opening time/);
+    refused(a("saveKiosk", { name: "X", open: "08:30", close: "21:30", mid: "22:00" }), "changing after closing", /between opening and closing/);
+    refused(a("saveKiosk", { name: "", open: "08:30", close: "21:30" }), "a kiosk without a name", /Name/);
+    ok(a("saveKiosk", { id: kal.id, name: "Kalyani Nagar", open: "11:30", close: "21:30", mid: "17:00" }), "the change can be set by hand");
+    ok(a("saveKiosk", { id: kal.id, name: "Kalyani Nagar", open: "11:30", close: "21:30", mid: "16:30" }), "and put back");
+
+    // ---- the team ----
+    const person = (o) => Object.assign({ designation: "Salesperson Kiosk", doj: "2024-01-12", base_salary: 15000, phone: "9876543210", address: "12 Secret Street", dob: "1998-11-03" }, o);
+    const two = ok(a("saveEmployee", person({ emp_no: 2, name: "Sameer Khan", kiosk_id: kon.id, paid_holidays: "2" })), "2 offs a month");
+    const three = ok(a("saveEmployee", person({ emp_no: 3, name: "Asha Khan", kiosk_id: kal.id, paid_holidays: "3" })), "3 offs a month");
+    const usual = ok(a("saveEmployee", person({ emp_no: 4, name: "Zoya Shaikh", kiosk_id: kon.id })), "the usual 1");
+    const joiner = ok(a("saveEmployee", person({ emp_no: 5, name: "New Joiner", doj: "2026-09-10", kiosk_id: kon.id, paid_holidays: "2" })), "joined on the 10th");
+    const office = ok(a("saveEmployee", person({ emp_no: 6, name: "Office Only" })), "not on the roster");
+    const ev = ok(a("saveEmployee", person({ emp_no: 7, name: "Event Person", designation: "Salesperson Event", pay_type: "event", base_salary: 0, day_rate: 900, kiosk_id: kon.id })), "paid per event day");
+    check("the kiosk is kept on the profile, with its name", two.kiosk_id === kon.id && two.kiosk_name === "Kondhwa" && office.kiosk_id === 0 && office.kiosk_name === "", [two.kiosk_id, office.kiosk_id]);
+    refused(a("saveEmployee", person({ emp_no: 8, name: "Nowhere", kiosk_id: 99 })), "a kiosk that isn't there", /open kiosks/);
+    const { kiosk_id, ...before } = two;
+    check("an app that doesn't send the kiosk leaves it alone", ok(a("saveEmployee", before), "save without it").kiosk_id === kon.id);
+    check("people are counted per kiosk", ok(a("listKiosks"), "kiosks").map((k) => k.people).join() === "4,1");
+
+    // ---- what a manager can reach: everything else is refused, whatever the app shows ----
+    const allowed = ["ping", "login", "forgotPassword", "resetPassword", "bootstrap", "me", "logout", "changePassword", "getRoster", "saveRoster"];
+    const actions = Object.keys(rrun("actions_()"));
+    const reachable = actions.filter((x) => !allowed.includes(x) && m(x, { id: 1, month: "2026-09", employee_id: two.id }).code !== "FORBIDDEN");
+    check("a manager is refused every other action (" + (actions.length - allowed.length) + " of them)", reachable.length === 0 && actions.length > 35, reachable);
+    check("nothing was changed by trying", ok(a("listEmployees"), "list").length === 6 && ok(a("listUsers"), "logins").length === 2 && ok(a("listMonth", { month: "2026-09" }), "month").rows.every((r) => !r.slip));
+    const PRIVATE = /base_salary|net_salary|day_rate|salary_days|"phone":"9|address|dob|Secret Street|15000|1998-11-03|slip_email_cc|paid_holidays/;
+    const boots = m("bootstrap");
+    check("a manager's settings hold nothing about pay", Object.keys(boots.data.settings).sort().join() === "business_name,currency_symbol" && !PRIVATE.test(JSON.stringify(boots)), boots);
+    check("an admin's settings are all there", ok(a("bootstrap"), "bootstrap").settings.salary_days === "30");
+    const seen = m("getRoster", { month: "2026-09" });
+    check("the roster holds no pay, phone, address or birthday", seen.success && seen.data.people.length === 5 && !PRIVATE.test(JSON.stringify(seen)), seen.data);
+    check("and exactly these fields", Object.keys(seen.data.people[0]).sort().join() === "days,emp_no,from,id,kiosk_id,name,offs,offs_own,offs_usual,to", Object.keys(seen.data.people[0]));
+    check("in Emp No. order, without the one not on it", seen.data.people.map((x) => x.emp_no).join() === "2,3,4,5,7", seen.data.people);
+    check("offs: their own, the usual, none per event day", seen.data.people.map((x) => x.offs).join("|") === "2|3|1|2|", seen.data.people);
+    check("a joiner's month starts when they do", seen.data.people[3].from === 10 && seen.data.people[3].to === 30);
+
+    // ---- logins and roles ----
+    const meera = ok(a("listUsers"), "logins").find((u) => u.email === "meera@gbg.in");
+    refused(a("saveUser", { id: A.user.id, name: "Admin", email: "owner@groovy.test", role: "manager" }), "an admin cannot demote themselves", /your own role/);
+    check("an edit without a role keeps it", ok(a("saveUser", { id: meera.id, name: "Meera M", email: "meera@gbg.in" }), "rename").role === "manager");
+    check("and the manager stays logged in", m("me").success);
+    refused(a("saveUser", { id: meera.id, name: "Meera M", email: "meera@gbg.in", role: "boss" }), "unknown role", /Admin or Manager/);
+    ok(a("saveUser", { id: meera.id, name: "Meera M", email: "meera@gbg.in", role: "owner" }), "make them an admin");
+    check("a change of role logs them out", m("getRoster", { month: "2026-09" }).code === "AUTH_EXPIRED");
+    ok(a("saveUser", { id: meera.id, name: "Meera M", email: "meera@gbg.in", role: "manager" }), "back to manager");
+    check("the log says so", ok(a("listLogs", { q: "Meera M" }), "log").some((l) => /Admin → Manager/.test(l.details)));
+    const M = ok(ro.call("login", { email: "meera@gbg.in", password: "secret1" }), "manager logs in again").token;
+    const mg = (action, payload) => ro.call(action, payload, M);
+
+    // ---- filling it in ----
+    const F1 = "F" + kon.id, M1 = "M" + kon.id, E1 = "E" + kon.id, F2 = "F" + kal.id, M2 = "M" + kal.id, E2 = "E" + kal.id;
+    const set = (who, day, v, was = "") => ({ employee_id: who.id, day, v, was });
+    const save = (who, changes, month = "2026-09") => who("saveRoster", { month, changes });
+    const daysOf = (data, who) => data.people.find((x) => x.id === who.id).days;
+    let r = ok(save(mg, [set(two, 1, F1), set(two, 2, "O"), set(two, 3, M1), set(three, 1, M1 + "," + E2), set(three, 2, E1 + "," + M1)]), "a manager fills in dates");
+    check("stored as given", JSON.stringify(daysOf(r, two)) === JSON.stringify({ 1: F1, 2: "O", 3: M1 }), daysOf(r, two));
+    check("two kiosks in a day; both halves at one kiosk are the full day", JSON.stringify(daysOf(r, three)) === JSON.stringify({ 1: M1 + "," + E2, 2: F1 }), daysOf(r, three));
+    check("who changed it last", r.updated_by === "Meera M" && !!r.updated_at, r);
+    check("one row per person per month", rrun("resetReqCache_(), rows_('Roster').length") === 2);
+    for (const [bad, why] of [["X1", "unknown shift"], ["F", "no kiosk"], ["F1,M1", "full and half"], ["M1,M2", "two mornings"], ["O,F1", "off and full"], ["M1,E1,E2", "three parts"], ["f1", "small letter"], ["F0", "kiosk 0"]])
+        refused(save(mg, [set(two, 9, bad)]), "refused: " + why, /not a shift/);
+    refused(save(mg, [set(two, 9, "F77")]), "refused: no such kiosk", /Kiosk not found/);
+    refused(save(mg, [set(two, 31, F1)]), "refused: 31 September", /not a date/);
+    refused(save(mg, [set(two, 0, F1)]), "refused: day 0", /not a date/);
+    refused(save(mg, [set(two, 1.5, F1)]), "refused: day 1.5", /not a date/);
+    refused(save(mg, [set(joiner, 9, F1)]), "refused: before they joined", /not employed/);
+    refused(save(mg, [set(office, 9, F1)]), "refused: not on the roster", /not on the roster/);
+    refused(save(mg, [set({ id: 999 }, 9, F1)]), "refused: nobody", /Employee not found/);
+    refused(save(mg, []), "refused: nothing", /nothing to save/);
+    refused(mg("saveRoster", { month: "2026-13", changes: [set(two, 1, F1)] }), "refused: no such month", /Choose the month/);
+    refused(mg("getRoster", { month: "soon" }), "no such month to read", /Choose the month/);
+    check("a refused save writes nothing, even its good dates", !save(mg, [set(two, 10, F1), set(two, 11, "X1")]).success && !daysOf(ok(mg("getRoster", { month: "2026-09" }), "read"), two)["10"]);
+
+    // ---- two people at once ----
+    ok(save(a, [set(two, 4, F1)]), "the admin fills another date");
+    ok(save(mg, [set(two, 5, F1)]), "the manager, who hadn't seen it, fills a different one");
+    r = ok(a("getRoster", { month: "2026-09" }), "read");
+    check("both are kept", daysOf(r, two)["4"] === F1 && daysOf(r, two)["5"] === F1, daysOf(r, two));
+    ok(save(a, [set(two, 5, "O", F1)]), "the admin changes the 5th");
+    const clash = save(mg, [set(two, 5, E1, F1), set(two, 6, F1)]);
+    check("the same date changed by someone else: refused", clash.code === "CONFLICT" && /Sameer Khan on the 5th/.test(clash.message), clash);
+    r = ok(a("getRoster", { month: "2026-09" }), "read");
+    check("and nothing of it is saved", daysOf(r, two)["5"] === "O" && !daysOf(r, two)["6"], daysOf(r, two));
+    ok(save(mg, [set(two, 5, E1, "O"), set(two, 6, F1)]), "saved once they have seen it");
+    ok(save(mg, [set(two, 6, "", F1)]), "a date can be cleared");
+    check("cleared", !daysOf(ok(a("getRoster", { month: "2026-09" }), "read"), two)["6"]);
+
+    // ---- past months, a closed kiosk, leavers ----
+    ok(save(mg, [set(two, 1, F1)], "2025-01"), "a manager can fill in a past month");
+    ok(a("toggleKiosk", { id: kal.id }), "close a kiosk");
+    refused(save(mg, [set(three, 8, F2)]), "no new shifts at a closed kiosk", /Kalyani Nagar is closed/);
+    ok(save(mg, [set(three, 1, "O", M1 + "," + E2)]), "its old shifts can still be changed");
+    check("it stays on rosters that use it", ok(mg("getRoster", { month: "2026-09" }), "read").kiosks.length === 2);
+    refused(a("saveEmployee", person({ emp_no: 9, name: "Late", kiosk_id: kal.id })), "nobody new at a closed kiosk", /open kiosks/);
+    ok(a("saveEmployee", Object.assign({}, three, { phone: "9000000001" })), "someone already there can still be edited");
+    ok(a("toggleKiosk", { id: kal.id }), "open it again");
+    ok(a("setEmployeeStatus", { id: usual.id, status: "left", dol: "2026-08-20" }), "someone left in August");
+    check("not on September's roster", !ok(mg("getRoster", { month: "2026-09" }), "read").people.some((x) => x.id === usual.id));
+    refused(save(mg, [set(usual, 3, F1)]), "no shifts after leaving", /not employed/);
+    check("on August's, up to the 20th", ok(mg("getRoster", { month: "2026-08" }), "read").people.find((x) => x.id === usual.id).to === 20);
+    ok(a("setEmployeeStatus", { id: usual.id, status: "active" }), "back again");
+
+    // ---- offs for one month ----
+    refused(mg("setRosterOffs", { month: "2026-07", employee_id: two.id, offs: "5" }), "a manager cannot change paid offs", /permission/);
+    r = ok(a("setRosterOffs", { month: "2026-07", employee_id: two.id, offs: "3" }), "an admin can");
+    check("3 in July, 2 in other months", r.people[0].offs === 3 && r.people[0].offs_own === "3" && r.people[0].offs_usual === 2 && ok(a("getRoster", { month: "2026-06" }), "June").people[0].offs === 2, r.people[0]);
+    refused(a("setRosterOffs", { month: "2026-07", employee_id: two.id, offs: "1.3" }), "whole or half offs", /whole or half/);
+    refused(a("setRosterOffs", { month: "2026-07", employee_id: two.id, offs: "-1" }), "not negative", /0 or more/);
+    refused(a("setRosterOffs", { month: "2026-07", employee_id: ev.id, offs: "1" }), "none per event day", /per event day/);
+    d = ok(a("saveSlip", { employee_id: two.id, month: "2026-07" }), "July's slip");
+    check("the slip has that month's 3 paid offs", d.slip.paid_holidays === 3 && d.slip.net_salary === 15000 && d.roster === null, d.slip);
+    ok(a("setRosterOffs", { month: "2026-07", employee_id: two.id, offs: "" }), "back to the usual");
+
+    // ---- the salary slip ----
+    // a whole month for someone: full days except the dates given
+    const fillMonth = (who, month, special, k = F1) => {
+        const p = ok(a("getRoster", { month }), "read " + month).people.find((x) => x.id === who.id);
+        const changes = [];
+        for (let day = p.from; day <= p.to; day++) changes.push(set(who, day, special[day] === undefined ? k : special[day], p.days[day] || ""));
+        return ok(save(mg, changes, month), "fill " + month);
+    };
+    const slipOf = (who, month) => ok(a("saveSlip", { employee_id: who.id, month }), "slip " + month);
+    const days4 = (s) => [s.paid_off, s.paid_half, s.unpaid_off, s.unpaid_half].join();
+
+    fillMonth(two, "2026-01", { 5: "O", 20: "O" });
+    d = slipOf(two, "2026-01");
+    check("2 offs of 2: nothing added or deducted", days4(d.slip) === "2,0,0,0" && d.slip.net_salary === 15000 && /Paid off +: 5th, 20th/.test(d.text), d.text);
+    check("the draft says the same as the roster", d.roster && d.roster.same && d.roster.off === 2 && d.roster.blank === 0, d.roster);
+    fillMonth(three, "2026-01", { 5: "O" }, F2);
+    d = slipOf(three, "2026-01");
+    check("1 off of 3: the other 2 are paid extra", days4(d.slip) === "1,0,0,0" && d.slip.net_salary === 16000, d.slip);
+    fillMonth(two, "2026-02", { 3: "O", 9: "O", 17: "O", 25: "O" });
+    d = slipOf(two, "2026-02");
+    check("4 offs of 2: 2 unpaid, the last two", days4(d.slip) === "2,0,2,0" && d.slip.net_salary === 14000 && d.slip.day_marks["25"] === "unpaid" && d.slip.day_marks["3"] === "paid", d.slip);
+    fillMonth(two, "2026-03", { 3: "O", 9: "O", 17: M1 });
+    d = slipOf(two, "2026-03");
+    check("2 offs and a half shift: half a day's pay less", days4(d.slip) === "2,0,0,1" && d.slip.net_salary === 14750 && d.slip.day_marks["17"] === "unpaid_half", d.slip);
+    fillMonth(two, "2026-04", { 3: "O", 17: E1, 18: M1 });
+    d = slipOf(two, "2026-04");
+    check("1 off and two half shifts come to the 2 paid offs", days4(d.slip) === "1,2,0,0" && d.slip.net_salary === 15000, d.slip);
+    fillMonth(two, "2026-05", { 3: M1, 4: "O", 20: "O" });
+    d = slipOf(two, "2026-05");
+    check("half, off, off: both offs paid, the half day unpaid", days4(d.slip) === "2,0,0,1" && d.slip.net_salary === 14750 && d.slip.day_marks["3"] === "unpaid_half", d.slip);
+    fillMonth(two, "2026-06", { 3: "O", 4: "O", 10: M1 + "," + E2 });
+    d = slipOf(two, "2026-06");
+    check("two halves at two kiosks are a full day", days4(d.slip) === "2,0,0,0" && d.slip.net_salary === 15000, d.slip);
+
+    // half a day at each kiosk: on the same day a full day, on different days half a day off each time
+    fillMonth(two, "2025-10", { 2: M1 + "," + E2, 9: M2 + "," + E1, 16: M1 + "," + E2, 5: "O", 20: "O" });
+    d = slipOf(two, "2025-10");
+    check("three split days cost nothing", days4(d.slip) === "2,0,0,0" && d.slip.net_salary === 15000 && d.slip.worked_days === 29, d.slip);
+    fillMonth(two, "2025-11", { 4: M1, 11: E2, 5: "O", 20: "O" });
+    d = slipOf(two, "2025-11");
+    check("a half at one kiosk, another day a half at the other: two half days", days4(d.slip) === "2,0,0,2" && d.slip.net_salary === 14500 && d.slip.day_marks["4"] === "unpaid_half" && d.slip.day_marks["11"] === "unpaid_half", d.slip);
+    const oct = ok(mg("getRoster", { month: "2025-10" }), "October").people.find((x) => x.id === two.id).days;
+    check("split days come back as they were given", oct["2"] === M1 + "," + E2 && oct["9"] === M2 + "," + E1, oct);
+
+    // not every date filled in → the draft is exactly what it always was
+    const plain = ok(a("saveSlip", { employee_id: office.id, month: "2026-09" }), "a slip with no roster at all").slip;
+    d = slipOf(three, "2026-09");
+    check("a half-made roster doesn't touch the draft", days4(d.slip) === "3,0,0,0" && JSON.stringify(d.slip.day_marks) === "{}" && d.slip.net_salary === 15000 && d.roster.blank > 20 && !d.roster.same, d.slip);
+    check("nor does having none", plain.paid_off === 1 && plain.net_salary === 15000);
+    check("days off sent by the app win over the roster", days4(ok(a("saveSlip", { employee_id: three.id, month: "2026-08", paid_off: 2, paid_half: 0, unpaid_off: 0, unpaid_half: 0 }), "explicit").slip) === "2,0,0,0");
+
+    // Fill from roster, by hand
+    fillMonth(three, "2026-09", { 2: "O", 9: "O", 16: "O", 23: "O" }, F2);
+    ok(a("saveSlip", { id: d.slip.id, event_days: 0, event_rate: 600, day_marks: { 4: "event", 9: "event", 30: "paid" }, items: [{ kind: "earning", category: "Bonus", label: "Diwali", amount: 500 }], notes: "keep me" }), "an edited draft with two event dates");
+    const filled = a("fillSlipFromRoster", { id: d.slip.id });
+    d = ok(filled, "fill it from the roster");
+    check("the 9th stays an event day, and is said", /Kept as event days: 9th\./.test(filled.message) && d.slip.day_marks["9"] === "event" && d.slip.day_marks["4"] === "event" && d.slip.event_days === 2, [filled.message, d.slip.day_marks]);
+    check("the rest are the roster's 3 offs", days4(d.slip) === "3,0,0,0" && d.slip.day_marks["2"] === "paid" && d.slip.day_marks["30"] === undefined, d.slip);
+    check("base, lines, events and note stay", d.slip.net_salary === 15000 + 500 + 1200 && d.slip.notes === "keep me" && d.items.some((i) => i.label === "Diwali"), d.slip);
+    check("then it says the same as the roster", d.roster.same, d.roster);
+    ok(save(mg, [set(three, 27, "O", F2)]), "another off after the draft");
+    d = ok(a("getSlip", { id: d.slip.id }), "the draft");
+    check("the draft shows it differs; it doesn't change by itself", !d.roster.same && d.roster.off === 4 && d.slip.net_salary === 16700, d.roster);
+    d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill again");
+    check("the 4th off is unpaid", days4(d.slip) === "3,0,1,0" && d.slip.net_salary === 16200, d.slip);
+    ok(a("setRosterOffs", { month: "2026-09", employee_id: three.id, offs: "4" }), "the owner gives 4 paid offs this month");
+    d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill again");
+    check("now all 4 are paid", days4(d.slip) === "4,0,0,0" && d.slip.paid_holidays === 4 && d.slip.net_salary === 16700, d.slip);
+    // an event amount typed over the worked-out one stays
+    ok(a("saveSlip", { id: d.slip.id, event_amount: 1000 }), "type over the event pay");
+    d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill again");
+    check("typed event pay stays", d.items.find((i) => i.category === "Event pay").amount === 1000, d.items);
+    ok(a("finalizeSlip", { id: d.slip.id }), "finalize");
+    refused(a("fillSlipFromRoster", { id: d.slip.id }), "a final slip is not filled", /final/);
+    ok(save(mg, [set(three, 28, "O", F2)]), "the roster can still change");
+    const fin = ok(a("getSlip", { id: d.slip.id }), "the final slip");
+    check("the final slip doesn't", fin.slip.net_salary === d.slip.net_salary && fin.roster === null, fin.slip);
+    refused(a("fillSlipFromRoster", { id: plain.id }), "no roster to fill from", /no roster/);
+
+    // a joiner, and Prepare drafts for everyone at once
+    fillMonth(joiner, "2026-09", { 12: "O", 20: "O" });
+    ok(a("prepareMonth", { month: "2026-09" }), "prepare everyone else");
+    const sep = ok(a("listMonth", { month: "2026-09" }), "September").rows;
+    const jd = ok(a("getSlip", { id: sep.find((x) => x.employee.id === joiner.id).slip.id }), "the joiner's slip");
+    check("a joiner's complete roster is the days they were here", days4(jd.slip) === "2,0,0,0" && jd.slip.month_days === 21 && jd.slip.worked_days === 19 && jd.slip.net_salary === 15000, jd.slip);
+    const sd = ok(a("getSlip", { id: sep.find((x) => x.employee.id === two.id).slip.id }), "the one half filled in");
+    check("prepared as always when dates are missing", days4(sd.slip) === "2,0,0,0" && sd.roster.blank > 0 && JSON.stringify(sd.slip.day_marks) === "{}", sd.slip);
+    check("per event day: no slip, as before", sep.find((x) => x.employee.id === ev.id).slip === null);
+    ok(save(mg, [set(ev, 3, F1)]), "they can be on the roster");
+    const es = ok(a("saveSlip", { employee_id: ev.id, month: "2026-09", event_days: 2 }), "their slip");
+    check("their slip is their event days alone", es.slip.net_salary === 1800 && es.roster === null, es.slip);
+
+    // ---- deleting, resetting, the manager's own password ----
+    const gone = ok(a("saveEmployee", person({ emp_no: 20, name: "Short Stay", kiosk_id: kon.id })), "someone new");
+    ok(save(mg, [set(gone, 1, F1)]), "with a shift");
+    ok(a("deleteEmployee", { id: gone.id }), "deleted");
+    check("their roster goes with them, so a new person never inherits it", rrun("resetReqCache_(), rows_('Roster').filter((x) => x.employee_id === " + gone.id + ").length") === 0);
+    ok(mg("changePassword", { current_password: "secret1", new_password: "secret2" }), "a manager changes their own password");
+    const before2 = rrun("resetReqCache_(), [rows_('Kiosks').length, rows_('Users').length].join()");
+    rrun("resetAllData_()");
+    check("a reset clears the roster, keeps kiosks and logins", rrun("resetReqCache_(), rows_('Roster').length") === 0 && rrun("resetReqCache_(), [rows_('Kiosks').length, rows_('Users').length].join()") === before2, before2);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

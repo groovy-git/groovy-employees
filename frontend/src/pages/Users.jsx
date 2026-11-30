@@ -4,8 +4,9 @@ import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
 import { runBusy } from "../lib/busy";
+import { ROLE_LABEL } from "../lib/format";
 import TopBar, { Updating } from "../components/TopBar";
-import { Avatar, Button, Empty, Field, Sheet, SkeletonList, useConfirm } from "../components/ui";
+import { Avatar, Button, Empty, Field, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
 
 export default function UsersPage() {
   const { toast, user } = useApp();
@@ -20,15 +21,15 @@ export default function UsersPage() {
 
   return (
     <>
-      <TopBar title="Admins" back="more" right={loading && list ? <Updating /> : null} />
+      <TopBar title="Logins" back="more" right={loading && list ? <Updating /> : null} />
       <div className="page">
         <p className="small muted" style={{ marginTop: 0 }}>
-          Everyone listed here can log in and see every employee's salary. Employees themselves don't log in: they receive their slip by email.
+          An <b>admin</b> sees everything, including every salary. A <b>manager</b> makes the roster and sees nothing about pay. Employees themselves don't log in: they receive their slip by email.
         </p>
         {!list ? (
           <SkeletonList />
         ) : ordered.length === 0 ? (
-          <Empty icon={UserCog} title="No admins" />
+          <Empty icon={UserCog} title="No logins" />
         ) : (
           <div className="list">
             {ordered.map((u) => (
@@ -41,13 +42,14 @@ export default function UsersPage() {
                   <div className="sub ellipsis">{u.email}</div>
                 </div>
                 {!u.active && <span className="badge bad">Inactive</span>}
+                <span className={"badge" + (u.role === "owner" ? " gold" : "")}>{ROLE_LABEL[u.role] || "No role"}</span>
               </button>
             ))}
           </div>
         )}
       </div>
-      <button className="fab" onClick={() => setEdit({ name: "", email: "", phone: "" })}>
-        <Plus size={20} /> Add admin
+      <button className="fab" onClick={() => setEdit({ name: "", email: "", phone: "", role: "" })}>
+        <Plus size={20} /> Add login
       </button>
       <UserSheet
         u={edit}
@@ -73,6 +75,10 @@ function UserSheet({ u, onClose, onSaved }) {
   }, [u]);
   if (!u) return null;
   const self = u.id === user.id;
+  const save = () => {
+    if (!f.role) return toast("Choose Admin or Manager", "error");
+    run("saveUser", { ...f, password: pwd || undefined });
+  };
 
   const run = async (action, payload) => {
     setBusy(true);
@@ -91,9 +97,35 @@ function UserSheet({ u, onClose, onSaved }) {
     <Sheet
       open
       onClose={onClose}
-      title={u.id ? "Edit admin" : "Add admin"}
-      footer={<Button className="block big" loading={busy} onClick={() => run("saveUser", { ...f, password: pwd || undefined })}>Save</Button>}
+      title={u.id ? "Edit login" : "Add login"}
+      footer={<Button className="block big" loading={busy} onClick={save}>Save</Button>}
     >
+      <div className="field">
+        <label>Role</label>
+        {self ? (
+          <div className="small muted">{ROLE_LABEL[u.role]}. You can't change your own role; another admin can.</div>
+        ) : (
+          <>
+            {/* nothing is chosen for a new login: an admin by accident would see every salary */}
+            <Seg
+              value={f.role || ""}
+              onChange={(role) => setF({ ...f, role })}
+              options={[
+                { value: "manager", label: "Manager" },
+                { value: "owner", label: "Admin" },
+              ]}
+            />
+            <div className="hint">
+              {f.role === "owner"
+                ? "Sees and changes everything, including every salary."
+                : f.role === "manager"
+                  ? "Makes the roster for every kiosk. No salaries, slips, employee profiles or settings."
+                  : "Choose one."}
+              {u.id && f.role !== u.role ? " They will be logged out and log in again." : ""}
+            </div>
+          </>
+        )}
+      </div>
       <Field label="Name">
         <input className="input" value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} autoCapitalize="words" />
       </Field>

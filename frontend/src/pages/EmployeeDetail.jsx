@@ -52,6 +52,7 @@ export default function EmployeeDetail({ id }) {
   const info = [
     ["Joined", `${fmtDate(e.doj)} · ${tenure(e.doj)}`],
     e.status === "left" && ["Left", e.dol ? fmtDate(e.dol) : "Yes"],
+    e.kiosk_name && ["Roster", e.kiosk_name],
     e.dob && ["Born", fmtDate(e.dob)],
     e.phone && ["Mobile", e.phone],
     e.alt_phone && ["Alt. mobile", <a href={`tel:${e.alt_phone}`}>{e.alt_phone}</a>],

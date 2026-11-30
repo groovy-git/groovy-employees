@@ -26,13 +26,20 @@ function setSetting_(key, value, userId) {
     if (REQ_CACHE_.__settings) REQ_CACHE_.__settings[key] = String(value);
 }
 
-// every setting is for admins, and only admins log in — nothing to hide
-function publicSettings_() {
-    return Object.assign({}, settingsMap_());
+// what a manager's app needs: the name at the top, and nothing about pay
+const MANAGER_SETTINGS_ = ["business_name", "currency_symbol"];
+
+/** The settings this person may have: all of them for an admin, a couple for anyone else. */
+function publicSettings_(user) {
+    const all = settingsMap_();
+    if (user.role === "owner") return Object.assign({}, all);
+    const out = {};
+    MANAGER_SETTINGS_.forEach((k) => (out[k] = all[k]));
+    return out;
 }
 
 function apiGetSettings_(p, ctx) {
-    return { data: publicSettings_() };
+    return { data: publicSettings_(ctx.user) };
 }
 
 const EDITABLE_SETTINGS_ = [
@@ -127,7 +134,7 @@ function apiSaveSettings_(p, ctx) {
         });
         log_(ctx, "UPDATE", "Settings", "", "Settings updated");
     });
-    return { message: "Settings saved", data: publicSettings_() };
+    return { message: "Settings saved", data: publicSettings_(ctx.user) };
 }
 
 /* ---------- activity log ---------- */
