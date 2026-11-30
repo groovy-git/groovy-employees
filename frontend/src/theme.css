@@ -479,4 +479,5 @@ table.roster { width: 100%; border-collapse: separate; border-spacing: 0; table-
 .week-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .week-pick button { min-height: 44px; border-radius: 8px; border: 1.5px solid var(--line); background: #fff; font-weight: 700; font-size: 13px; color: var(--muted); cursor: pointer; padding: 0; }
 .week-pick button.on { background: var(--brown); border-color: var(--brown); color: #fff; }
+.roster-pic { display: block; width: 100%; height: auto; border-radius: var(--r-sm); box-shadow: var(--shadow); background: #fff; }
 .cal-opt small.bad-text { color: var(--bad); font-weight: 700; }

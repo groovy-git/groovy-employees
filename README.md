@@ -75,7 +75,7 @@ Some salespeople work only at events and have no monthly salary. On their profil
 - **Overlapping times:** if the morning at one kiosk ends after the evening at the other starts, the box shows ⚠ and the times. It can still be saved. Setting the same change time for both (**More → Kiosks**) removes it.
 - **Save** sends your changes. Until then they stay on this device, even if you leave the screen, until you log out or close the app. If someone else changed the same date meanwhile, nothing is saved and that date is marked in red to check.
 - **Warnings:** a date says **No morning**, **No evening** or **Nobody** when the kiosk isn't covered, and a day off beyond the paid ones says **unpaid**.
-- **Share** (top right) sends the kiosk's month by WhatsApp, copies it or prints it. From a person's sheet, it is their own month.
+- **Share** (top right) sends the kiosk's month to WhatsApp as a picture of the table, saves the picture, or prints it. From a person's sheet, it is their own month. On a phone, choose WhatsApp in the menu that opens; on a computer the picture is copied, to paste into the chat. **Send as text instead** is there too.
 
 **What it means for pay**
 

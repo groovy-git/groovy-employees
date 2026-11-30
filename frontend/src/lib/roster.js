@@ -179,7 +179,7 @@ export function kioskText({ kiosk, kiosks, month, people, valueOf }) {
     `${String(d).padStart(2)} ${wd} ${people.map((p) => cellText(valueOf(p, d), kiosk.id, kiosks, d >= p.from && d <= p.to).padEnd(width)).join("")}`.trimEnd(),
   );
   return [
-    `${kiosk.name} - ${monthLabel(month)}`,
+    `${kiosk.name} Roster - ${monthLabel(month)}`,
     ...SHIFTS.map((s) => `${s.short.padEnd(4)} ${shiftHours(kiosk, s.key)}`),
     ...(away ? ["@    at another kiosk"] : []),
     "",
@@ -207,7 +207,7 @@ export function personText({ person, kiosks, month, valueOf }) {
   const home = kiosks.find((k) => k.id === person.kiosk_id);
   const offs = dates.filter(({ d }) => dayOff(valueOf(person, d)) === 1).map(({ d }) => ordinal(d));
   return [
-    `${person.name} - ${monthLabel(month)}`,
+    `${person.name} Roster - ${monthLabel(month)}`,
     ...(home ? [home.name] : []),
     `Off: ${offs.length ? offs.join(", ") : "none"}`,
     "",
@@ -219,7 +219,7 @@ export function personText({ person, kiosks, month, valueOf }) {
 
 export function kioskTable({ kiosk, kiosks, month, people, valueOf }) {
   return {
-    title: `${kiosk.name} – ${monthLabel(month)}`,
+    title: `${kiosk.name} Roster – ${monthLabel(month)}`,
     lines: [SHIFTS.map((s) => `${s.label}: ${shiftHours(kiosk, s.key)}`).join("   ·   ")],
     head: ["Date", ...shortNames(people)],
     rows: monthDates(month).map(({ d, wd }) => [
@@ -240,7 +240,7 @@ export function kioskTable({ kiosk, kiosks, month, people, valueOf }) {
 export function personTable({ person, kiosks, month, valueOf }) {
   const home = kiosks.find((k) => k.id === person.kiosk_id);
   return {
-    title: `${person.name} – ${monthLabel(month)}`,
+    title: `${person.name} Roster – ${monthLabel(month)}`,
     lines: home ? [home.name] : [],
     head: ["Date", "Shift"],
     rows: monthDates(month)

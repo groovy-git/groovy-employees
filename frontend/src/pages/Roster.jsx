@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Copy, CopyPlus, MessageCircle, Minus, Plus, Printer, Share2, Store, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, MessageCircle, Minus, Plus, Printer, Share2, Store, UserPlus, Users } from "lucide-react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
@@ -11,6 +11,7 @@ import {
   overlapWords, parseDay, personTable, personText, putEdit, rebaseEdits, shiftHere, shiftHours, shiftOf, shortNames, splitDay, storeEdits, withShift,
 } from "../lib/roster";
 import { copyText, printHtml, tablePrintHtml, whatsappLink, whatsappText } from "../lib/print";
+import { canSharePicture, copyPicture, kioskPicture, personPicture, rosterPicture, savePicture } from "../lib/rosterImage";
 import TopBar, { Updating } from "../components/TopBar";
 import { Chips, Empty, Field, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
 
@@ -704,7 +705,10 @@ function PersonSheet({ p, admin, month, dates, kiosk, kiosks, used, valueOf, emp
 /* ---------- sharing what is saved ---------- */
 
 function ShareSheet({ what, data, month, kiosk, people, onClose }) {
-  const { toast } = useApp();
+  const { toast, settings } = useApp();
+  const [pic, setPic] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [asText, setAsText] = useState(false);
   const person = what === "kiosk" ? null : data.people.find((p) => p.id === what);
   const valueOf = (p, d) => p.days[d] || "";
   const args = person ? { person, kiosks: data.kiosks, month, valueOf } : { kiosk, kiosks: data.kiosks, month, people, valueOf };
@@ -712,30 +716,89 @@ function ShareSheet({ what, data, month, kiosk, people, onClose }) {
   const title = `${person ? person.name : kiosk.name} · ${monthLabel(month)}`;
   // the kiosk's table needs a fixed-width face on WhatsApp; one person's list is plain lines
   const message = person ? text : whatsappText(text);
+
+  // the picture is made as soon as this opens: a phone only lets a share start right inside the tap
+  useEffect(() => {
+    let live = true;
+    let made = null;
+    rosterPicture(
+      person ? personPicture(args) : kioskPicture(args),
+      { left: settings.business_name || "", right: data.updated_at ? `Last saved ${fmtDateTime(data.updated_at)}` : "" },
+      `${person ? person.name : kiosk.name}-${month}`,
+    )
+      .then((p) => {
+        made = p;
+        if (live) setPic(p);
+        else URL.revokeObjectURL(p.url);
+      })
+      .catch(() => live && (setFailed(true), setAsText(true)));
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made.url);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a phone: its share menu, with WhatsApp in it. A computer: copied, to paste into the chat.
+  const phone = window.matchMedia("(pointer: coarse)").matches;
+  const direct = phone && pic && canSharePicture(pic.file);
+  const save = (why) => {
+    savePicture(pic);
+    toast(why, "success", 5000);
+  };
+  const send = async () => {
+    if (direct) {
+      try {
+        await navigator.share({ files: [pic.file] });
+      } catch (ex) {
+        if (ex.name !== "AbortError") save("Picture saved. Attach it in WhatsApp.");
+      }
+      return;
+    }
+    if (!phone && (await copyPicture(pic.file))) toast("Picture copied. Open the chat in WhatsApp and press Ctrl+V.", "success", 5000);
+    else save("Picture saved. Attach it in WhatsApp.");
+  };
+
   return (
     <Sheet open full onClose={onClose} title={title}>
-      <div className="grid-2 mb">
-        <a className="btn wa" href={whatsappLink("", message)} target="_blank" rel="noreferrer">
-          <MessageCircle size={18} /> WhatsApp
-        </a>
+      <button className="btn wa block" disabled={!pic} onClick={send}>
+        <MessageCircle size={18} /> WhatsApp
+      </button>
+      <div className="grid-2" style={{ marginTop: 10 }}>
         <button className="btn secondary" onClick={() => printHtml(tablePrintHtml(person ? personTable(args) : kioskTable(args)))}>
           <Printer size={18} /> Print
         </button>
-        <button className="btn secondary" onClick={async () => ((await copyText(message)) ? toast("Roster copied", "success") : toast("Couldn't copy — select the text below and copy it by hand", "warn", 4000))}>
-          <Copy size={18} /> Copy
+        <button className="btn secondary" disabled={!pic} onClick={() => save("Picture saved")}>
+          <Download size={18} /> Save picture
         </button>
-        {navigator.share ? (
-          <button className="btn secondary" onClick={() => navigator.share({ title, text: message }).catch(() => {})}>
-            <Share2 size={18} /> Share
-          </button>
-        ) : (
-          <span />
-        )}
       </div>
-      <div className="tiny muted mb">
-        <CalendarDays size={13} style={{ verticalAlign: "-2px" }} /> WhatsApp asks which chat or group to send it to.
+      <div className="tiny muted" style={{ margin: "8px 0 10px" }}>
+        {failed
+          ? "The picture couldn't be made on this device, so here is the roster as text."
+          : direct || !pic
+            ? "Sends this picture. Choose WhatsApp in the menu that opens, then the chat or group."
+            : phone
+              ? "Saves this picture, for you to attach in WhatsApp."
+              : "Copies this picture, for you to paste into the chat in WhatsApp."}
       </div>
-      <pre className="slip-text">{text}</pre>
+      {pic ? <img className="roster-pic" src={pic.url} width={pic.width} height={pic.height} alt={`Roster: ${title}`} /> : !failed && <div className="skeleton" style={{ height: 420 }} />}
+      {!failed && (
+        <button className="link-btn" style={{ marginTop: 10 }} onClick={() => setAsText(!asText)}>
+          {asText ? "Hide the text" : "Send as text instead"}
+        </button>
+      )}
+      {asText && (
+        <>
+          <div className="grid-2 mb" style={{ marginTop: 6 }}>
+            <a className="btn secondary" href={whatsappLink("", message)} target="_blank" rel="noreferrer">
+              <MessageCircle size={18} /> Text
+            </a>
+            <button className="btn secondary" onClick={async () => ((await copyText(message)) ? toast("Roster copied", "success") : toast("Couldn't copy — select the text below and copy it by hand", "warn", 4000))}>
+              <Copy size={18} /> Copy text
+            </button>
+          </div>
+          <pre className="slip-text">{text}</pre>
+        </>
+      )}
     </Sheet>
   );
 }
