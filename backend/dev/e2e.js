@@ -993,7 +993,7 @@ run(`SpreadsheetApp.getUi = () => { throw new Error("no UI in tests"); }`);
     check("people are counted per kiosk", ok(a("listKiosks"), "kiosks").map((k) => k.people).join() === "4,1");
 
     // ---- what a manager can reach: everything else is refused, whatever the app shows ----
-    const allowed = ["ping", "login", "forgotPassword", "resetPassword", "bootstrap", "me", "logout", "changePassword", "getRoster", "saveRoster"];
+    const allowed = ["ping", "login", "forgotPassword", "resetPassword", "bootstrap", "me", "logout", "changePassword", "getRoster", "saveRoster", "load"];
     const actions = Object.keys(rrun("actions_()"));
     const reachable = actions.filter((x) => !allowed.includes(x) && m(x, { id: 1, month: "2026-09", employee_id: two.id }).code !== "FORBIDDEN");
     check("a manager is refused every other action (" + (actions.length - allowed.length) + " of them)", reachable.length === 0 && actions.length > 35, reachable);
@@ -1187,6 +1187,113 @@ run(`SpreadsheetApp.getUi = () => { throw new Error("no UI in tests"); }`);
     const before2 = rrun("resetReqCache_(), [rows_('Kiosks').length, rows_('Users').length].join()");
     rrun("resetAllData_()");
     check("a reset clears the roster, keeps kiosks and logins", rrun("resetReqCache_(), rows_('Roster').length") === 0 && rrun("resetReqCache_(), [rows_('Kiosks').length, rows_('Users').length].join()") === before2, before2);
+}
+
+/* ================= several reads in one request, and saved replies ================= */
+{
+    const lo = createEnv();
+    lo.ctx.setupSheets();
+    lo.alerts.length = 0;
+    const lrun = (code) => vm.runInContext(code, lo.ctx);
+    lrun(`(function () { const u = rows_("Users")[0]; u.email = "a@x.in"; u.salt = newSalt_(); u.pwd_hash = hashPwd_("admin123", u.salt); updateRows_("Users", [u]); })()`);
+    lo.ctx.seedDemo();
+    const A = ok(lo.call("login", { email: "a@x.in", password: "admin123" }), "admin login");
+    ok(lo.call("saveUser", { name: "Meera", email: "m@x.in", password: "secret1", role: "manager" }, A.token), "add a manager");
+    const Mg = ok(lo.call("login", { email: "m@x.in", password: "secret1" }), "manager login");
+    const load = (reads, token) => lo.call("load", { reads }, token || A.token);
+    const month = lrun("lastMonth_(todayStr_())");
+    const slipIds = ok(lo.call("listMonth", { month }, A.token), "month").rows.filter((r) => r.slip).map((r) => r.slip.id);
+    const emp = ok(lo.call("listEmployees", {}, A.token), "employees")[1].id;
+
+    // every read there is, together and one by one
+    const all = [
+      ["bootstrap"], ["me"], ["dashboard"], ["listEmployees"], ["getRoster", { month }], ["getRoster", { month: "2026-01" }], ["listKiosks"], ["listMonth", { month }], ["listMonth", {}],
+      ["getSlip", { id: slipIds[0] }], ["employeeSlips", { employee_id: emp }], ["listUsers"], ["getSettings"], ["listLogs", { limit: 20 }],
+    ].map(([action, payload]) => ({ action, payload }));
+    const covered = all.map((x) => x.action);
+    const reads = Object.keys(lrun("READ_ACTIONS_")).filter((x) => x !== "ping" && x !== "load");
+    check("every read is covered here", reads.every((x) => covered.includes(x)), reads.filter((x) => !covered.includes(x)));
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const alone = all.map((x) => lo.call(x.action, x.payload || {}, A.token));
+    const together = ok(load(all), "load everything");
+    check("together the answers are the same as one by one", together.every((r, i) => r.success && same(r.data, alone[i].data)), all.filter((x, i) => !same((together[i] || {}).data, alone[i].data)));
+    const backwards = ok(load(all.slice().reverse()), "load everything, the other way round").reverse();
+    check("in any order", backwards.every((r, i) => same(r.data, alone[i].data)));
+    const slips = ok(load(slipIds.map((id) => ({ action: "getSlip", payload: { id } }))), "all the month's slips");
+    check("a month's slips", slips.length === slipIds.length && slips.every((r, i) => r.data.slip.id === slipIds[i] && same(r.data, lo.call("getSlip", { id: slipIds[i] }, A.token).data)));
+
+    // a manager: each read is refused by itself
+    const mAlone = all.map((x) => lo.call(x.action, x.payload || {}, Mg.token));
+    const mTog = ok(load(all, Mg.token), "a manager loads everything");
+    check("a manager gets the roster and their own, and is refused each of the rest", mTog.every((r, i) => (mAlone[i].success ? r.success && same(r.data, mAlone[i].data) : r.code === "FORBIDDEN" && r.data === undefined)), mTog.map((r) => r.code || "ok"));
+    check("the manager's allowed ones really are just these", all.filter((x, i) => mTog[i].success).map((x) => x.action).join() === "bootstrap,me,getRoster,getRoster", all.filter((x, i) => mTog[i].success).map((x) => x.action));
+    check("nothing about pay, phones or addresses in a manager's", !/base_salary|net_salary|day_rate|salary_days|98765|dob|address|slip_email_cc/.test(JSON.stringify(mTog)));
+    const only = ok(load([{ action: "dashboard", role: "owner" }, { action: "getRoster", payload: { month }, role: "manager" }], Mg.token), "only for my role");
+    check("an item for another role is left out, not refused", only[0] === null && only[1].success, only);
+    check("naming a role gives nothing more", ok(load([{ action: "listEmployees", role: "manager" }], Mg.token), "asking as a manager")[0].code === "FORBIDDEN");
+
+    // what it won't do
+    const before = [lrun("resetReqCache_(), JSON.stringify([rows_('Employees'), rows_('Users'), rows_('Salary_Slips'), rows_('Roster'), rows_('Settings'), rows_('Kiosks')])")][0];
+    const acts = Object.keys(lrun("actions_()")).filter((x) => !reads.includes(x));
+    const tried = acts.map((action) => ok(load([{ action, payload: { id: 1, month, employee_id: emp, name: "x", email: "a@x.in", password: "admin123", settings: { business_name: "Hacked" } } }]), "load " + action)[0]);
+    check("no save, login, logout or load inside load (" + acts.length + " of them)", tried.every((r) => r.code === "BAD_ACTION") && acts.includes("saveSlip") && acts.includes("login") && acts.includes("load"), acts.filter((x, i) => tried[i].code !== "BAD_ACTION"));
+    check("and nothing changed by trying", lrun("resetReqCache_(), JSON.stringify([rows_('Employees'), rows_('Users'), rows_('Salary_Slips'), rows_('Roster'), rows_('Settings'), rows_('Kiosks')])") === before);
+    check("odd items are refused, not a crash", ok(load([null, {}, { action: 5 }, { action: "constructor" }, { action: "__proto__" }, { action: "toString" }, "bootstrap", { action: "me" }]), "odd items").map((r) => r.code || "ok").join() === "BAD_ACTION,BAD_ACTION,BAD_ACTION,BAD_ACTION,BAD_ACTION,BAD_ACTION,BAD_ACTION,ok");
+    const mixed = ok(load([{ action: "getSlip", payload: { id: 99999 } }, { action: "getRoster", payload: { month: "soon" } }, { action: "me" }]), "some fail");
+    check("one that fails doesn't take the others with it", mixed[0].code === "NOT_FOUND" && /Choose the month/.test(mixed[1].message) && mixed[2].success, mixed);
+    refused(load([]), "nothing to load", /nothing to load/);
+    refused(load("bootstrap"), "not a list", /nothing to load/);
+    refused(load(Array.from({ length: 41 }, () => ({ action: "me" }))), "more than 40", /Too much/);
+    check("40 is fine", ok(load(Array.from({ length: 40 }, () => ({ action: "me" }))), "40").length === 40);
+    check("not without a login", lo.call("load", { reads: [{ action: "me" }] }).code === "AUTH_EXPIRED" && lo.call("load", { reads: [{ action: "me" }] }, "x".repeat(64)).code === "AUTH_EXPIRED");
+
+    // with the login itself
+    const first = [{ action: "bootstrap" }, { action: "dashboard", role: "owner" }, { action: "getRoster", payload: { month }, role: "manager" }, { action: "listEmployees" }];
+    const la = ok(lo.call("login", { email: "a@x.in", password: "admin123", reads: first }), "log in and load");
+    check("an admin's first screen comes with the login", la.loaded.length === 4 && same(la.loaded[1].data, lo.call("dashboard", {}, A.token).data) && la.loaded[2] === null && la.loaded[0].data.user.role === "owner", la.loaded.map((x) => x && x.success));
+    const lm = ok(lo.call("login", { email: "m@x.in", password: "secret1", reads: first }), "a manager logs in and loads");
+    check("a manager's, and nothing of an admin's", lm.loaded[1] === null && lm.loaded[2].success && lm.loaded[3].code === "FORBIDDEN" && Object.keys(lm.loaded[0].data.settings).length === 2, lm.loaded);
+    check("no reads asked for: the login is as it always was", Object.keys(ok(lo.call("login", { email: "a@x.in", password: "admin123" }), "plain login")).join() === "token,user");
+    check("a wrong password loads nothing", lo.call("login", { email: "a@x.in", password: "nope", reads: first }).data === undefined);
+    check("too many reads don't stop a login", ok(lo.call("login", { email: "a@x.in", password: "admin123", reads: Array.from({ length: 99 }, () => ({ action: "me" })) }), "login").loaded === undefined);
+
+    // ---- a saved reply belongs to whoever asked ----
+    const rid = (k) => "11111111-2222-3333-4444-" + String(k).padStart(12, "0");
+    ok(lo.call("listEmployees", {}, A.token, undefined, rid(1)), "an admin's list, with a request id");
+    check("the id alone opens nothing", lo.call("listEmployees", {}, "", undefined, rid(1)).code === "AUTH_EXPIRED" && lo.call("listEmployees", {}, undefined, undefined, rid(1)).code === "AUTH_EXPIRED");
+    check("nor with a manager's login", lo.call("listEmployees", {}, Mg.token, undefined, rid(1)).code === "FORBIDDEN");
+    const ridLoad = lo.call("load", { reads: [{ action: "listEmployees" }] }, A.token, undefined, rid(2));
+    check("the same for load", ridLoad.success && lo.call("load", { reads: [{ action: "listEmployees" }] }, Mg.token, undefined, rid(2)).data[0].code === "FORBIDDEN");
+    const l1 = lo.call("login", { email: "a@x.in", password: "admin123", reads: first }, undefined, undefined, rid(3));
+    const l2 = lo.call("login", { email: "a@x.in", password: "admin123", reads: first }, undefined, undefined, rid(3));
+    check("a login retried by its own phone gets the same session, without the figures kept beside it", l1.data.token === l2.data.token && !!l1.data.loaded && l2.data.loaded === undefined);
+    check("no figures are kept with a login's saved reply", ![...lo.cache.entries()].some(([k, v]) => k.startsWith("rq_" + rid(3)) && /base_total|net/.test(v)));
+    check("another password with that id is not handed the session", !lo.call("login", { email: "a@x.in", password: "guess", reads: first }, undefined, undefined, rid(3)).success);
+    const e0 = ok(lo.call("listEmployees", {}, A.token), "list")[0];
+    const s1 = lo.call("saveSlip", { employee_id: e0.id, month: "2026-01" }, A.token, undefined, rid(4));
+    const s2 = lo.call("saveSlip", { employee_id: e0.id, month: "2026-01" }, A.token, undefined, rid(4));
+    check("a save retried is still done once, and answered the same", s1.success && s2.success && s1.data.slip.id === s2.data.slip.id);
+
+    // ---- a ceiling on the Sheets calls each request makes, so that it can't creep up unnoticed ----
+    let n = 0;
+    const sh = lo.ss.getSheetByName("Users"), RP = Object.getPrototypeOf(sh.getRange(1, 1)), SP = Object.getPrototypeOf(sh), SS = Object.getPrototypeOf(lo.ss);
+    const undo = [];
+    const count = (proto, names) => names.forEach((k) => { const o = proto[k]; undo.push(() => (proto[k] = o)); proto[k] = function (...x) { n++; return o.apply(this, x); }; });
+    count(RP, ["getValues", "getValue", "setValues", "setValue", "clearContent", "setNumberFormat"]);
+    count(SP, ["getLastRow", "getMaxRows"]);
+    count(SS, ["getSheetByName"]);
+    const cost = (action, payload, token) => { n = 0; lo.call(action, payload, token === undefined ? A.token : token); return n; };
+    const r = (...list) => ({ reads: list.map(([action, payload]) => ({ action, payload })) });
+    const costs = {
+      home: cost("load", r(["bootstrap"], ["dashboard"])),
+      tabs: cost("load", r(["listMonth", { month }], ["listEmployees"], ["getRoster", { month }], ["getRoster", { month: "2026-01" }], ["getRoster", { month: "2026-02" }], ["listKiosks"])),
+      slips: cost("load", { reads: slipIds.map((id) => ({ action: "getSlip", payload: { id } })) }),
+      managerHome: cost("load", r(["bootstrap"], ["getRoster", { month }]), Mg.token),
+      login: cost("login", { email: "a@x.in", password: "admin123", reads: first }, ""),
+    };
+    undo.forEach((f) => f());
+    check("Sheets calls: Home 12, the other tabs 18, a month's slips 18, a manager's start 15, login with Home 30", costs.home <= 12 && costs.tabs <= 18 && costs.slips <= 18 && costs.managerHome <= 15 && costs.login <= 30, costs);
+    console.log("Sheets calls in one request:", JSON.stringify(costs));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

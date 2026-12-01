@@ -3,11 +3,14 @@ import { CalendarDays, Copy, Eye, ExternalLink, FileDown, LockOpen, Mail, Messag
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { runBusy } from "../lib/busy";
+import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
+import { slipGone, slipSaved } from "../lib/patch";
 import { goBack, navigate } from "../lib/router";
 import { fmtDateTime, r2 } from "../lib/format";
 import { OFF_MARK_KEYS, daysLabel, eventDaysLabel, markList, marksToCounts, offProblem, ordinal, slipFigures, validDaysOff } from "../lib/slip";
 import { copyText, printHtml, slipPrintHtml, whatsappLink, whatsappText } from "../lib/print";
-import TopBar from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Button, Empty, Field, MoneyInput, Sheet, SkeletonList, useConfirm } from "../components/ui";
 import { LineList } from "../components/Lines";
 import SlipBadge from "../components/SlipBadge";
@@ -48,22 +51,19 @@ function formOf(d) {
 
 export default function Slip({ id }) {
   const { toast } = useApp();
-  const [d, setD] = useState(null);
   const [missing, setMissing] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    api("getSlip", { id })
-      .then((r) => live && setD(r.data))
-      .catch((e) => {
-        if (!live) return;
-        if (e.code === "NOT_FOUND") setMissing(true);
-        else toast(e.message, "error");
-      });
-    return () => {
-      live = false;
-    };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const read = READ.slip(id);
+  const q = useCachedFetch(read.key, read.action, read.payload, (e) => {
+    if (e.code !== "NOT_FOUND") return toast(e.message, "error");
+    if (q.data) slipGone(q.data.slip); // deleted since
+    setMissing(true);
+  }, 10 * 60000); // a draft says so itself if the new answer differs from what is being typed
+  const d = q.data;
+  // a save's reply: this slip, and the lists it is in
+  const setD = (data) => {
+    slipSaved(data);
+    q.replace(data);
+  };
 
   if (missing)
     return (
@@ -82,7 +82,7 @@ export default function Slip({ id }) {
       </>
     );
   // keyed by status: finalizing or reopening swaps the whole screen for the other one
-  return d.slip.status === "final" ? <FinalSlip key="final" d={d} setD={setD} /> : <DraftSlip key="draft" d={d} setD={setD} />;
+  return d.slip.status === "final" ? <FinalSlip key="final" d={d} setD={setD} q={q} /> : <DraftSlip key="draft" d={d} setD={setD} q={q} />;
 }
 
 function Header({ d }) {
@@ -103,8 +103,10 @@ function Header({ d }) {
 
 /* ---------- draft: the editor ---------- */
 
-function DraftSlip({ d, setD }) {
+// `q.fresh`: what is shown came from Google just now. Until then it can be read, not changed.
+function DraftSlip({ d, setD, q }) {
   const { toast, inr } = useApp();
+  const ready = q.fresh;
   const s = d.slip;
   const [f, setF] = useState(() => formOf(d));
   const [saved, setSaved] = useState(() => JSON.stringify(formOf(d)));
@@ -114,6 +116,21 @@ function DraftSlip({ d, setD }) {
   const [calendar, setCalendar] = useState(false);
   const [confirm, confirmNode] = useConfirm();
   const dirty = JSON.stringify(f) !== saved;
+  // the fresh answer has come: show it — unless something has been typed meanwhile. That stays, and if
+  // somebody else has changed the slip in between it says so, because Save would write over their change.
+  const [newer, setNewer] = useState(false);
+  useEffect(() => {
+    const next = JSON.stringify(formOf(d));
+    if (next === saved) return setNewer(false);
+    if (dirty) return setNewer(true);
+    setF(formOf(d));
+    setSaved(next);
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const takeNewer = () => {
+    setF(formOf(d));
+    setSaved(JSON.stringify(formOf(d)));
+    setNewer(false);
+  };
 
   // paid only for event days: no base and no days off on this slip
   const eventPaid = s.pay_type === "event";
@@ -188,6 +205,7 @@ function DraftSlip({ d, setD }) {
     setD(data);
     setF(formOf(data));
     setSaved(JSON.stringify(formOf(data)));
+    setNewer(false);
   };
 
   const save = useCallback(async () => {
@@ -222,6 +240,7 @@ function DraftSlip({ d, setD }) {
     setBusy(true);
     try {
       await runBusy("Deleting draft…", () => api("deleteSlip", { id: s.id }));
+      slipGone(s);
       toast("Draft deleted", "success");
       goBack("payroll/" + s.month);
     } catch (ex) {
@@ -346,12 +365,25 @@ function DraftSlip({ d, setD }) {
         sub={`${s.employee_name} · ${s.month_label}`}
         back={"payroll/" + s.month}
         right={
-          <button className="icon-btn" onClick={del} disabled={busy} aria-label="Delete this draft">
-            <Trash2 size={20} />
-          </button>
+          <>
+            {q.loading && <Updating />}
+            <button className="icon-btn" onClick={del} disabled={busy || !ready} aria-label="Delete this draft">
+              <Trash2 size={20} />
+            </button>
+          </>
         }
       />
       <div className="page has-bar">
+        <OldFigures q={q} />
+        {newer && (
+          <div className="part-month small" role="alert">
+            <b>Changed elsewhere.</b> Somebody saved this slip while you were typing. Saving yours replaces theirs.{" "}
+            <button type="button" className="link-btn" onClick={takeNewer}>
+              Show theirs
+            </button>
+          </div>
+        )}
+        <div className={ready ? "" : "waiting"} inert={ready ? undefined : ""}>
         <Header d={d} />
 
         <div className="card">
@@ -490,13 +522,14 @@ function DraftSlip({ d, setD }) {
             <Eye size={18} /> Preview the slip
           </button>
         </div>
+        </div>
       </div>
 
       <div className="actionbar">
-        <button className="btn secondary" disabled={busy || !dirty} onClick={() => run("Saving draft…", async () => toast((await save()).message, "success"))}>
+        <button className="btn secondary" disabled={busy || !dirty || !ready} onClick={() => run("Saving draft…", async () => toast((await save()).message, "success"))}>
           {dirty ? "Save draft" : "Saved"}
         </button>
-        <button className="btn" disabled={busy || fig.net < 0 || nothing} onClick={() => run("Saving draft…", async () => { if (dirty) await save(); setFinalize(true); })}>
+        <button className="btn" disabled={busy || fig.net < 0 || nothing || !ready} onClick={() => run("Saving draft…", async () => { if (dirty) await save(); setFinalize(true); })}>
           Finalize
         </button>
       </div>
@@ -573,8 +606,9 @@ function FinalizeSheet({ open, d, onClose, onDone }) {
 
 /* ---------- final: read, send, print ---------- */
 
-function FinalSlip({ d, setD }) {
+function FinalSlip({ d, setD, q }) {
   const { toast } = useApp();
+  const ready = q.fresh; // before that it is only read: an older slip must not be sent to anyone
   const s = d.slip;
   const emp = d.employee || {};
   const [busy, setBusy] = useState(false);
@@ -607,8 +641,9 @@ function FinalSlip({ d, setD }) {
 
   return (
     <>
-      <TopBar title="Salary slip" sub={`${s.employee_name} · ${s.month_label}`} back={"payroll/" + s.month} />
+      <TopBar title="Salary slip" sub={`${s.employee_name} · ${s.month_label}`} back={"payroll/" + s.month} right={q.loading ? <Updating /> : null} />
       <div className="page">
+        <OldFigures q={q} />
         <Header d={d} />
         <div className="small muted" style={{ margin: "10px 4px" }}>
           Finalized {fmtDateTime(s.finalized_at)}
@@ -617,7 +652,7 @@ function FinalSlip({ d, setD }) {
 
         <pre className="slip-text">{d.text}</pre>
 
-        <div className="grid-2 mt">
+        <div className={"grid-2 mt" + (ready ? "" : " waiting")} inert={ready ? undefined : ""}>
           <button className={"btn" + (s.emailed_at ? " secondary" : "")} disabled={busy} onClick={email}>
             <Mail size={18} /> {s.emailed_at ? "Email again" : "Email"}
           </button>
@@ -655,7 +690,7 @@ function FinalSlip({ d, setD }) {
           )}
         </div>
 
-        <button className="btn ghost block mt-l" disabled={busy} onClick={reopen}>
+        <button className="btn ghost block mt-l" disabled={busy || !ready} onClick={reopen}>
           <LockOpen size={18} /> Reopen to correct
         </button>
       </div>

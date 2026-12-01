@@ -3,15 +3,18 @@ import { Plus, UserCog } from "lucide-react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
 import { runBusy } from "../lib/busy";
 import { ROLE_LABEL } from "../lib/format";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Button, Empty, Field, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
 
 export default function UsersPage() {
   const { toast, user } = useApp();
   const [edit, setEdit] = useState(null);
-  const { data: list, loading, reload: load } = useCachedFetch("ge_users", () => api("listUsers").then((r) => r.data), [], (e) => toast(e.message, "error"));
+  const read = READ.users();
+  const q = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data: list, loading, fresh, reload: load } = q;
 
   // active first, then by name. The copy is because sort() would otherwise mutate state in place.
   const ordered = useMemo(
@@ -23,6 +26,7 @@ export default function UsersPage() {
     <>
       <TopBar title="Logins" back="more" right={loading && list ? <Updating /> : null} />
       <div className="page">
+        <OldFigures q={q} />
         <p className="small muted" style={{ marginTop: 0 }}>
           An <b>admin</b> sees everything, including every salary. A <b>manager</b> makes the roster and sees nothing about pay. Employees themselves don't log in: they receive their slip by email.
         </p>
@@ -33,7 +37,7 @@ export default function UsersPage() {
         ) : (
           <div className="list">
             {ordered.map((u) => (
-              <button key={u.id} className="list-item" onClick={() => setEdit(u)} style={u.active ? null : { opacity: 0.55 }}>
+              <button key={u.id} className="list-item" onClick={() => (fresh ? setEdit(u) : toast("Still updating. Try again in a moment.", "warn"))} style={u.active ? null : { opacity: 0.55 }}>
                 <Avatar name={u.name} gold={u.id === user.id} />
                 <div className="grow">
                   <div className="title">

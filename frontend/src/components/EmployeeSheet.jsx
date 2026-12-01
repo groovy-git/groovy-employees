@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { runBusy } from "../lib/busy";
+import { cachedData, track } from "../lib/cached";
 import { istDate } from "../lib/format";
 import { Button, DateField, Field, MoneyInput, Seg, Sheet, useConfirm } from "./ui";
 import { LineList } from "./Lines";
@@ -30,14 +31,16 @@ export default function EmployeeSheet({ e, all = [], onClose, onSaved }) {
   const [leaving, setLeaving] = useState(null);
   const [confirm, confirmNode] = useConfirm();
   useEffect(() => setF(e || {}), [e]);
-  const [kiosks, setKiosks] = useState([]);
+  const [kiosks, setKiosks] = useState(() => cachedData("kiosks") || []);
   const open = !!e;
   useEffect(() => {
     if (!open) return;
     let live = true;
     // if this fails the choice shows only the kiosk they have, and saving keeps it
-    api("listKiosks")
-      .then((r) => live && setKiosks(r.data))
+    const kept = cachedData("kiosks");
+    if (kept) setKiosks(kept);
+    track("kiosks", api("listKiosks").then((r) => r.data))
+      .then((r) => live && setKiosks(r.d))
       .catch(() => {});
     return () => {
       live = false;

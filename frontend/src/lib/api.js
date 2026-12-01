@@ -25,6 +25,13 @@ export class ApiError extends Error {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Saves so far, counted as each starts and as it ends. An answer asked for before one of those may be
+// from before that save, so it is not kept (cached.js).
+const READS = new Set(["ping", "load", "bootstrap", "me", "dashboard", "listEmployees", "listMonth", "getSlip", "employeeSlips", "listUsers", "getSettings", "listLogs", "getRoster", "listKiosks"]);
+let saves = 0;
+export const saveCount = () => saves;
+export const isSince = (n) => saves !== n;
+
 // one id per action; retries reuse it so the server never runs the same save twice
 const newReqId = () => {
   try {
@@ -45,6 +52,16 @@ const newReqId = () => {
 const TRY_MS = 45000;
 
 export async function api(action, payload = {}) {
+  if (READS.has(action)) return send(action, payload);
+  saves++;
+  try {
+    return await send(action, payload);
+  } finally {
+    saves++;
+  }
+}
+
+async function send(action, payload) {
   if (!API_URL) throw new ApiError("App not configured: VITE_API_URL is missing.", "CONFIG");
   if (!navigator.onLine) throw new ApiError("You're offline. Check the internet and try again.", "OFFLINE");
   const body = JSON.stringify({ action, token: getToken(), req_id: newReqId(), payload });

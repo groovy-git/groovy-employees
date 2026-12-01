@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api, clearToken, getToken, setApiHandlers, setToken } from "./lib/api";
+import { forgetData, setCacheUser } from "./lib/cached";
+import { loadOpening, loadTabs, loginReads, takeLoaded } from "./lib/load";
 import { navigate } from "./lib/router";
 import { runBusy } from "./lib/busy";
 import { money } from "./lib/format";
@@ -35,10 +37,29 @@ function forgetOwn(storage, keep) {
   }
 }
 
+// Opened by someone already logged in: ask for who they are, their screen and the other tabs at once,
+// before anything is drawn — the screen then finds its answer on its way instead of asking by itself.
+const opening = (() => {
+  const u = getToken() ? load("ge_user", null) : null;
+  if (!u || !navigator.onLine) return null;
+  setCacheUser(u.id);
+  const first = loadOpening(u);
+  loadTabs(u);
+  first.catch(() => {});
+  return { first };
+})();
+
 export function AppProvider({ children }) {
-  const [user, setUser] = useState(() => (getToken() ? load("ge_user", null) : null));
+  const [user, setUser] = useState(() => {
+    const u = getToken() ? load("ge_user", null) : null;
+    setCacheUser(u ? u.id : 0);
+    return u;
+  });
   const [settings, setSettingsState] = useState(() => load("ge_settings", {}));
   const [booting, setBooting] = useState(!!getToken());
+  // who they are and the settings have come from Google since the app was opened: until then the settings
+  // are the ones this phone remembers, and must not be edited
+  const [settled, setSettled] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [toasts, setToasts] = useState([]);
 
@@ -55,6 +76,8 @@ export function AppProvider({ children }) {
 
   const logoutLocal = useCallback(() => {
     clearToken();
+    forgetData();
+    setSettled(false);
     // a shared computer: the next person must not see names, salaries or slips left in the browser
     forgetOwn(localStorage, "ge_last_email");
     forgetOwn(sessionStorage);
@@ -72,18 +95,23 @@ export function AppProvider({ children }) {
     });
   }, [logoutLocal, toast]);
 
-  const bootstrap = useCallback(async () => {
-    const d = (await api("bootstrap")).data;
-    setUser(d.user);
-    setSettings(d.settings);
-    save("ge_user", d.user);
-    return d;
-  }, [setSettings]);
+  const settle = useCallback(
+    (d) => {
+      setCacheUser(d.user.id);
+      setUser(d.user);
+      setSettings(d.settings);
+      save("ge_user", d.user);
+      setSettled(true);
+      return d;
+    },
+    [setSettings],
+  );
+  const bootstrap = useCallback(async () => settle((await api("bootstrap")).data), [settle]); // also "try again", from Settings
 
   // on app open: refresh who we are and the settings in the background (the saved copy shows instantly)
   useEffect(() => {
     if (!getToken()) return;
-    bootstrap()
+    (opening ? opening.first.then(settle) : bootstrap())
       .catch((e) => {
         if (e.code !== "AUTH_EXPIRED") toast(e.message, "error");
       })
@@ -103,19 +131,30 @@ export function AppProvider({ children }) {
 
   const login = useCallback(
     async (email, password) => {
-      const r = await api("login", { email, password, device: navigator.userAgent.slice(0, 100) });
+      // the first screen's figures come along with the login, so it needn't come straight back for them
+      const first = loginReads();
+      const r = await api("login", { email, password, device: navigator.userAgent.slice(0, 100), reads: first.reads });
       setToken(r.data.token);
+      setCacheUser(r.data.user.id);
+      const boot = takeLoaded(first.list, r.data.loaded);
+      if (boot) {
+        navigate("home", { replace: true }); // always start on Home, whatever the last person had open
+        settle(boot);
+        loadTabs(boot.user);
+        return;
+      }
+      // an older server, or a login whose reply was lost and asked for again
       setBooting(true);
       setUser(r.data.user);
       save("ge_user", r.data.user);
       try {
         await bootstrap();
-        navigate("home", { replace: true }); // always start on Home, whatever the last person had open
+        navigate("home", { replace: true });
       } finally {
         setBooting(false);
       }
     },
-    [bootstrap],
+    [bootstrap, settle],
   );
 
   // the screen is blocked until this browser is fully logged out
@@ -136,7 +175,7 @@ export function AppProvider({ children }) {
   const value = {
     user,
     settings, setSettings,
-    booting, online,
+    booting, settled, refreshMe: bootstrap, online,
     login, logout,
     toast, toasts,
     symbol,

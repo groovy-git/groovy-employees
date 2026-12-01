@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { UserPlus, Users } from "lucide-react";
 import { useApp } from "../store";
-import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
+import { employeeSaved } from "../lib/patch";
 import { navigate } from "../lib/router";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Chips, Empty, SearchBar, SkeletonList } from "../components/ui";
 import EmployeeSheet, { NEW_EMPLOYEE } from "../components/EmployeeSheet";
 
@@ -13,7 +14,9 @@ export default function Employees() {
   const [q, setQ] = useState("");
   const [show, setShow] = useState("active");
   const [edit, setEdit] = useState(null);
-  const { data: list, loading, reload } = useCachedFetch("ge_employees", () => api("listEmployees").then((r) => r.data), [], (e) => toast(e.message, "error"));
+  const read = READ.employees();
+  const fetched = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data: list, loading, reload } = fetched;
 
   const counts = useMemo(() => {
     const active = (list || []).filter((e) => e.status !== "left").length;
@@ -38,6 +41,7 @@ export default function Employees() {
     <>
       <TopBar title="Employees" right={loading && list ? <Updating /> : null} />
       <div className="page">
+        <OldFigures q={fetched} />
         <SearchBar value={q} onChange={setQ} placeholder="Search name, role or Emp No." />
         <div className="mt">
           <Chips
@@ -92,8 +96,9 @@ export default function Employees() {
         e={edit}
         all={list || []}
         onClose={() => setEdit(null)}
-        onSaved={() => {
+        onSaved={(saved) => {
           setEdit(null);
+          employeeSaved(saved);
           reload();
         }}
       />

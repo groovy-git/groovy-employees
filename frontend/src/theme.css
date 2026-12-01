@@ -490,5 +490,7 @@ table.roster { width: 100%; border-collapse: separate; border-spacing: 0; table-
 .rc.pc.today { box-shadow: 0 0 0 2px var(--brown); }
 .rc-out.pc { border-radius: 8px; }
 @media (min-width: 700px) { .pcal { gap: 6px; } .rc.pc { min-height: 66px; font-size: 15px; } .rc.pc .n { font-size: 13px; } .rc.pc small { font-size: 11.5px; } }
+/* the last figures, until the fresh ones come: to be read, not changed */
+.waiting { opacity: .72; }
 .roster-pic { display: block; width: 100%; height: auto; border-radius: var(--r-sm); box-shadow: var(--shadow); background: #fff; }
 .cal-opt small.bad-text { color: var(--bad); font-weight: 700; }

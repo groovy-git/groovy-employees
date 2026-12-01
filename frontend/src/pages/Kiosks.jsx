@@ -3,9 +3,10 @@ import { Plus, Store } from "lucide-react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
 import { runBusy } from "../lib/busy";
 import { fmtTime, plural } from "../lib/format";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Button, Empty, Field, Sheet, SkeletonList, useConfirm } from "../components/ui";
 
 const NEW_KIOSK = { name: "", open: "", mid: "", close: "" };
@@ -24,13 +25,16 @@ function halfway(open, close) {
 export default function Kiosks() {
   const { toast } = useApp();
   const [edit, setEdit] = useState(null);
-  const { data: list, loading, reload } = useCachedFetch("ge_kiosks", () => api("listKiosks").then((r) => r.data), [], (e) => toast(e.message, "error"));
+  const read = READ.kiosks();
+  const q = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data: list, loading, fresh, reload } = q;
   const ordered = list ? [...list].sort((a, b) => b.active - a.active || a.name.localeCompare(b.name)) : null;
 
   return (
     <>
       <TopBar title="Kiosks" back="more" right={loading && list ? <Updating /> : null} />
       <div className="page">
+        <OldFigures q={q} />
         <p className="small muted" style={{ marginTop: 0 }}>
           The timings make the shifts on the roster. Choose each person's kiosk on their profile.
         </p>
@@ -41,7 +45,7 @@ export default function Kiosks() {
         ) : (
           <div className="list">
             {ordered.map((k) => (
-              <button key={k.id} className="list-item" onClick={() => setEdit(k)} style={k.active ? null : { opacity: 0.55 }}>
+              <button key={k.id} className="list-item" onClick={() => (fresh ? setEdit(k) : toast("Still updating. Try again in a moment.", "warn"))} style={k.active ? null : { opacity: 0.55 }}>
                 <div className="avatar">
                   <Store size={20} />
                 </div>

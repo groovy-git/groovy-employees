@@ -12,6 +12,7 @@ Admin's phone or laptop (installed app)  ──►  Google Apps Script (backend)
 - **All data lives in your Google Sheet.** GitHub only hosts the app's screens, not the data.
 - **Two kinds of login.** An **admin** sees everything. A **manager** makes the roster and sees nothing about pay. Employees are records, not users. Each one gets their slip by email, and you can also share it by WhatsApp or print it.
 - **What it keeps about an employee:** number, name, role, location, date of birth, date of joining, mobile, email, address, and how they are paid (a monthly base salary, or a rate per event day).
+- **On the phone:** the app remembers the last figures of each screen, so that it opens at once and then updates (the turning arrows at the top). They are erased on log out, when a login is ended or its role changes, and are not shown after a week. An admin's phone therefore holds salaries while the app is closed; a manager's holds only the roster. Nothing can be changed, shared or emailed until the fresh figures have come.
 - **What it never keeps:** bank account details, PAN, Aadhaar or any other ID number. There is nowhere to type them.
 
 ## How a salary is worked out
@@ -301,7 +302,7 @@ Groovy Employees sits beside Groovy Kiosk, so it takes on whatever sharing the f
 
 ```
 backend/   Apps Script (.gs): api.gs (doPost + action table), auth, employees, kiosks, roster, slips (the maths), slipdoc (text, PDF, email), setup
-  dev/     mock-gas.js (in-memory Apps Script, Sheets and Drive), e2e.js (727 checks), server.js (local API)
+  dev/     mock-gas.js (in-memory Apps Script, Sheets and Drive), e2e.js (805 checks), server.js (local API)
 frontend/  Vite + React PWA: src/pages (screens), src/components, src/lib (api, slip figures, printing)
 ```
 
@@ -322,6 +323,8 @@ Rules the backend enforces:
 - One slip per employee per month. None for a month that hasn't started, before joining, or after leaving.
 - Someone paid per event day has no base on their slip whatever the app sends, and none of the lines the app writes itself (unpaid leave, holiday not taken, event pay) can be sent in as an ordinary line.
 - Every action lists the roles that may call it. A manager reaches only the roster and their own account, and no reply to them holds pay, phone numbers, addresses or dates of birth. A login is never made an admin unless that was chosen.
+- `load` answers several reads in one request: only reads, each checked against its own roles. Each table is then read once, which is most of the speed. The app keeps the answers (`lib/cached.js`, `lib/load.js`); an answer asked for before a save is never kept.
+- A saved reply is filed under the session that asked, so a request id alone opens nothing.
 - A roster save that would overwrite a date someone else changed meanwhile is refused whole.
 - A final slip is read-only until it is reopened, and carries the employee's name, number and role as they were when it was finalized.
 - Each request carries a `req_id`, so a retry on a weak network can never make a second slip or send a second email.

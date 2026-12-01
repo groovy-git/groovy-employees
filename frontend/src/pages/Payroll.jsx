@@ -1,13 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, FilePlus2, Send, Users } from "lucide-react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ, loadSlips } from "../lib/load";
+import { slipSaved } from "../lib/patch";
 import { runBusy } from "../lib/busy";
 import { navigate } from "../lib/router";
 import { lastMonth, monthLabel, plural, shiftMonth, thisMonth, validMonth } from "../lib/format";
 import { toCSV, downloadText } from "../lib/files";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Empty, SkeletonList, useConfirm } from "../components/ui";
 import SlipBadge from "../components/SlipBadge";
 
@@ -16,7 +18,13 @@ export default function Payroll({ month: fromRoute }) {
   const month = validMonth(fromRoute) ? fromRoute : lastMonth();
   const [busy, setBusy] = useState(false);
   const [confirm, confirmNode] = useConfirm();
-  const { data, loading, reload } = useCachedFetch(`ge_month_${month}`, () => api("listMonth", { month }).then((r) => r.data), [month], (e) => toast(e.message, "error"));
+  const read = READ.month(month);
+  const q = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data, loading, fresh, reload } = q;
+  // the month is in: get its slips too, so that opening one doesn't wait
+  useEffect(() => {
+    if (fresh && !loading) loadSlips(data);
+  }, [fresh, loading, data]);
 
   // the month in the address, so Back from a slip returns to the month it belongs to
   const go = (m) => navigate("payroll/" + m, { replace: true });
@@ -44,8 +52,10 @@ export default function Payroll({ month: fromRoute }) {
   const open = (row) => {
     if (row.slip) return navigate("slips/" + row.slip.id);
     if (data.future) return;
+    if (!fresh) return toast("Still updating. Try again in a moment.", "warn"); // they may have one by now
     act("Preparing the slip…", async () => {
       const r = await api("saveSlip", { employee_id: row.employee.id, month });
+      slipSaved(r.data);
       navigate("slips/" + r.data.slip.id);
     });
   };
@@ -100,7 +110,7 @@ export default function Payroll({ month: fromRoute }) {
     downloadText(`payroll-${month}.csv`, text);
   };
 
-  const bar = s && !data.future && (s.not_started > 0 || toEmail > 0);
+  const bar = s && fresh && !data.future && (s.not_started > 0 || toEmail > 0);
 
   return (
     <>
@@ -118,6 +128,7 @@ export default function Payroll({ month: fromRoute }) {
         }
       />
       <div className={"page" + (bar ? " has-bar" : "")}>
+        <OldFigures q={q} />
         <div className="month-nav">
           <button className="icon-btn soft" onClick={() => go(shiftMonth(month, -1))} aria-label="Earlier month">
             <ChevronLeft />

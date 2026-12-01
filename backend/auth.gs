@@ -99,7 +99,11 @@ function apiLogin_(p) {
         log_({ user: u }, "LOGIN", "Users", u.id, "");
         return t;
     });
-    return { data: { token, user: publicUser_(u) } };
+    const data = { token, user: publicUser_(u) };
+    // the first screen's figures, if the app asked for them: otherwise it has to come straight back for
+    // them, and every trip to Google is seconds. After the lock, so nobody's save waits for it.
+    if (Array.isArray(p.reads) && p.reads.length && p.reads.length <= MAX_READS_) data.loaded = runReads_(p.reads, { user: u, token });
+    return { data };
 }
 
 function apiLogout_(p, ctx) {

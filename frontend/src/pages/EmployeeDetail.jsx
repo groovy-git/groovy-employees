@@ -3,11 +3,13 @@ import { Pencil, Phone, MessageCircle, Mail, FilePlus2, ChevronLeft, ChevronRigh
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
+import { employeeGone, employeeSaved, slipSaved } from "../lib/patch";
 import { runBusy } from "../lib/busy";
 import { navigate, goBack } from "../lib/router";
 import { fmtDate, lastMonth, monthLabel, shiftMonth, tenure, thisMonth } from "../lib/format";
 import { whatsappLink } from "../lib/print";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Button, Empty, Sheet, SkeletonList } from "../components/ui";
 import EmployeeSheet from "../components/EmployeeSheet";
 import SlipBadge from "../components/SlipBadge";
@@ -24,11 +26,14 @@ function slipNote(s) {
 
 export default function EmployeeDetail({ id }) {
   const { toast, inr, settings } = useApp();
-  const [edit, setEdit] = useState(false);
+  const [edit, setEdit] = useState(null); // the employee as they were when Edit was tapped
   const [pick, setPick] = useState(false);
   const onError = (e) => toast(e.message, "error");
-  const { data: list, loading, reload } = useCachedFetch("ge_employees", () => api("listEmployees").then((r) => r.data), [], onError);
-  const { data: slips, reload: reloadSlips } = useCachedFetch(`ge_slips_of_${id}`, () => api("employeeSlips", { employee_id: id }).then((r) => r.data), [id], onError);
+  const read = READ.employees();
+  const people = useCachedFetch(read.key, read.action, read.payload, onError);
+  const { data: list, loading, reload, fresh } = people;
+  const theirs = READ.employeeSlips(id);
+  const { data: slips, reload: reloadSlips, fresh: slipsFresh } = useCachedFetch(theirs.key, theirs.action, theirs.payload, onError);
   const e = list ? list.find((x) => x.id === id) : null;
 
   if (!list)
@@ -70,13 +75,15 @@ export default function EmployeeDetail({ id }) {
         right={
           <>
             {loading && <Updating />}
-            <button className="icon-btn" onClick={() => setEdit(true)} aria-label="Edit employee">
+            {/* not before the fresh answer: saving writes the whole profile, and an old one would undo newer changes */}
+            <button className="icon-btn" disabled={!fresh} onClick={() => setEdit(e)} aria-label="Edit employee">
               <Pencil size={20} />
             </button>
           </>
         }
       />
       <div className="page">
+        <OldFigures q={people} />
         <div className="card">
           <div className="row">
             <Avatar name={e.name} gold />
@@ -183,18 +190,22 @@ export default function EmployeeDetail({ id }) {
             ))}
           </div>
         )}
-        <button className="btn secondary block mt" onClick={() => setPick(true)}>
+        <button className="btn secondary block mt" disabled={!slipsFresh} onClick={() => setPick(true)}>
           <FilePlus2 size={18} /> New slip
         </button>
       </div>
 
       <EmployeeSheet
-        e={edit ? e : null}
+        e={edit}
         all={list}
-        onClose={() => setEdit(false)}
+        onClose={() => setEdit(null)}
         onSaved={(saved) => {
-          setEdit(false);
-          if (saved === null) return goBack("employees"); // deleted
+          setEdit(null);
+          if (saved === null) {
+            employeeGone(id);
+            return goBack("employees"); // deleted
+          }
+          employeeSaved(saved);
           reload();
         }}
       />
@@ -214,6 +225,7 @@ function NewSlipSheet({ open, employee, taken, onClose, onMade }) {
     setBusy(true);
     try {
       const r = await runBusy("Preparing the slip…", () => api("saveSlip", { employee_id: employee.id, month }));
+      slipSaved(r.data);
       onMade();
       onClose();
       navigate("slips/" + r.data.slip.id);

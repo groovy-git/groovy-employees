@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, CopyPlus, Plus, Share2, Store
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ, loadRosterAround } from "../lib/load";
 import { runBusy } from "../lib/busy";
 import { navigate } from "../lib/router";
 import { fmtDateTime, isAdmin, monthLabel, plural, shiftMonth, thisMonth, validMonth } from "../lib/format";
@@ -10,7 +11,7 @@ import {
   SHIFTS, copyFrom, coverage, dayAt, dayOff, editList, halves, loadEdits, monthDates, otherUnsaved, othersAt, overlap, overlapWords, parseDay,
   putEdit, rebaseEdits, shiftHours, shiftOf, shortNames, storeEdits,
 } from "../lib/roster";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import RosterPerson from "../components/RosterPerson";
 import { CellSheet, PersonSheet, ShareSheet } from "../components/RosterSheets";
 import { Chips, Empty, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
@@ -43,7 +44,12 @@ export default function Roster({ month: fromRoute }) {
 function RosterMonth({ month }) {
   const { toast, user } = useApp();
   const admin = isAdmin(user);
-  const { data, loading, reload, put } = useCachedFetch(`ge_roster_${month}`, () => api("getRoster", { month }).then((r) => r.data), [month], (e) => toast(e.message, "error"));
+  const read = READ.roster(month);
+  const q = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data, loading, fresh, reload, replace } = q;
+  useEffect(() => {
+    if (fresh && !loading) loadRosterAround(month); // the months either side, for the arrows
+  }, [fresh, loading, month]);
   const [edits, setEdits] = useState(() => loadEdits(month));
   const [view, setView] = useState(() => (recall(VIEW_KEY) === "person" ? "person" : "kiosk"));
   const [kioskId, setKioskId] = useState(() => Number(recall(KIOSK_KEY)) || 0);
@@ -52,7 +58,7 @@ function RosterMonth({ month }) {
   const [cell, setCell] = useState(null); // { person, d, kioskId } being changed
   const [personId, setPersonId] = useState(null); // whose many dates are being filled
   const [fillAt, setFillAt] = useState(0); // …and at which kiosk, from a person's own month
-  const [mobiles, setMobiles] = useState(null); // an admin's, fetched when first needed; never stored
+  const [mobiles, setMobiles] = useState(null); // an admin's, fetched when first needed
   const [adding, setAdding] = useState(false);
   const [share, setShare] = useState(null); // "kiosk" or a person's id
   const [busy, setBusy] = useState(false);
@@ -62,8 +68,8 @@ function RosterMonth({ month }) {
 
   // fresh data: see which unsaved changes still stand
   useEffect(() => {
-    if (data && !loading) setEdits((cur) => rebaseEdits(cur, data));
-  }, [data, loading]);
+    if (data && fresh && !loading) setEdits((cur) => rebaseEdits(cur, data));
+  }, [data, fresh, loading]);
   useEffect(() => storeEdits(month, edits), [month, edits]);
 
   const list = editList(edits);
@@ -208,7 +214,7 @@ function RosterMonth({ month }) {
     try {
       const r = await runBusy("Saving the roster…", () => api("saveRoster", { month, changes: list.map(({ employee_id, day, v, was }) => ({ employee_id, day, v, was })) }));
       setEdits({});
-      put(r.data);
+      replace(r.data);
       toast(r.message, "success");
     } catch (ex) {
       if (ex.code === "CONFLICT") {
@@ -250,17 +256,19 @@ function RosterMonth({ month }) {
   };
 
   const saveOffs = async (p, value) => {
+    if (!fresh) return toast("Still updating. Try again in a moment.", "warn"); // one more than an old number would be wrong
     try {
       const r = await runBusy("Saving offs…", () => api("setRosterOffs", { month, employee_id: p.id, offs: value }));
-      put(r.data);
+      replace(r.data);
       toast(r.message, "success");
     } catch (ex) {
       toast(ex.message, "error", 4000);
     }
   };
 
-  // an admin can message someone straight from their roster. The numbers come from the admins' own list
-  // (the roster itself has none, so a manager's app never receives one) and are kept only on this screen.
+  // an admin can message someone straight from their roster. The numbers come fresh from the admins' own
+  // list — never an older one, which could send it to the wrong person. The roster itself has none, so a
+  // manager's app never receives one.
   const loadMobiles = () => {
     if (!admin || mobiles) return;
     api("listEmployees")
@@ -269,6 +277,7 @@ function RosterMonth({ month }) {
   };
   const openShare = (what) => {
     if (dirty) return toast("Save the roster first, so what you share is what is saved.", "warn", 3500);
+    if (!fresh) return toast(loading ? "Still updating. Try again in a moment." : "Couldn't update, so this may be old. Try again first.", "warn", 3500);
     if (what !== "kiosk") loadMobiles();
     setShare(what);
   };
@@ -294,6 +303,7 @@ function RosterMonth({ month }) {
         }
       />
       <div className={"page" + (dirty ? " has-bar" : "")}>
+        <OldFigures q={q} />
         {nav}
         <div className="mt">
           <Seg
@@ -333,7 +343,7 @@ function RosterMonth({ month }) {
             offs={who ? offsOf(who) : null}
             admin={admin}
             dirty={dirty}
-            loading={loading}
+            loading={!fresh}
             onWho={chooseWho}
             onDay={(d) => setCell({ person: who, d, kioskId: kioskFor(who, d) })}
             onFill={() => {
@@ -354,7 +364,7 @@ function RosterMonth({ month }) {
         ) : (
           <>
             <div className="row wrap mt" style={{ gap: 8 }}>
-              <button className="btn secondary small" onClick={() => copyLast(own)} disabled={loading}>
+              <button className="btn secondary small" onClick={() => copyLast(own)} disabled={!fresh}>
                 <CopyPlus size={16} /> Copy last month
               </button>
               {canCover.length > 0 && (

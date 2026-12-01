@@ -1,17 +1,19 @@
 import { Cake, Award, ChevronRight, UserPlus, Users } from "lucide-react";
 import { useApp } from "../store";
-import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
 import { navigate } from "../lib/router";
 import { fmtDayMonth, plural } from "../lib/format";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Empty, SkeletonList } from "../components/ui";
 
 const inDays = (n) => (n === 0 ? "Today" : n === 1 ? "Tomorrow" : `in ${n} days`);
 
 export default function Home() {
   const { toast, inr, user } = useApp();
-  const { data, loading } = useCachedFetch("ge_dashboard", () => api("dashboard").then((r) => r.data), [], (e) => toast(e.message, "error"));
+  const read = READ.dashboard();
+  const q = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data, loading } = q;
 
   if (!data)
     return (
@@ -36,6 +38,7 @@ export default function Home() {
     <>
       <TopBar title={`Hello, ${String(user.name || "").split(" ")[0]}`} right={loading ? <Updating /> : null} />
       <div className="page">
+        <OldFigures q={q} />
         {data.active + data.left === 0 ? (
           <Empty
             icon={Users}

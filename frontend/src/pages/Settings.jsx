@@ -1,14 +1,24 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { runBusy } from "../lib/busy";
-import TopBar from "../components/TopBar";
+import TopBar, { Updating } from "../components/TopBar";
 import { Button, Chips, Field, Seg } from "../components/ui";
 
 export default function SettingsPage() {
-  const { settings, setSettings, toast, inr } = useApp();
+  const { settings, setSettings, settled, refreshMe, toast, inr } = useApp();
   const [f, setF] = useState(settings);
+  const [base, setBase] = useState(settings); // what the form started from
   const [busy, setBusy] = useState(false);
+  // not before they have come from Google: the ones this phone remembers may be older, and Save writes them all
+  useEffect(() => {
+    if (!settled) refreshMe().catch((e) => e.code !== "AUTH_EXPIRED" && toast(e.message, "error"));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (settings === base) return;
+    if (JSON.stringify(f) === JSON.stringify(base)) setF(settings); // nothing typed yet
+    setBase(settings);
+  }, [settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tab, setTab] = useState("company");
   const set = (k) => (e) => setF({ ...f, [k]: e.target ? e.target.value : e });
 
@@ -17,6 +27,7 @@ export default function SettingsPage() {
     try {
       const r = await runBusy("Saving settings…", () => api("saveSettings", { settings: f }));
       setSettings(r.data);
+      setBase(r.data);
       setF((cur) => ({ ...cur, ...r.data })); // the server tidies some values (lists, email addresses)
       toast(r.message, "success");
     } catch (e) {
@@ -31,8 +42,8 @@ export default function SettingsPage() {
 
   return (
     <>
-      <TopBar title="Settings" back="more" />
-      <div className="page has-bar">
+      <TopBar title="Settings" back="more" right={settled ? null : <Updating />} />
+      <div className={"page has-bar" + (settled ? "" : " waiting")} inert={settled ? undefined : ""}>
         <Chips
           value={tab}
           onChange={setTab}
@@ -102,7 +113,7 @@ export default function SettingsPage() {
         )}
       </div>
       <div className="actionbar">
-        <Button className="big" loading={busy} onClick={save}>
+        <Button className="big" loading={busy} disabled={!settled} onClick={save}>
           Save settings
         </Button>
       </div>

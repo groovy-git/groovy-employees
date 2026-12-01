@@ -26,6 +26,7 @@ function actions_() {
     logout: { fn: apiLogout_, roles: R_ },
     changePassword: { fn: apiChangePassword_, roles: R_ },
     dashboard: { fn: apiDashboard_, roles: A_ },
+    load: { fn: apiLoad_, roles: R_ }, // several reads at once; each is checked against its own roles
 
     // employees
     listEmployees: { fn: apiListEmployees_, roles: A_ },
@@ -81,7 +82,7 @@ function doPost(e) {
 // retry after Google loses one, not long enough to hand anyone stale figures
 const READ_ACTIONS_ = {
     bootstrap: 1, me: 1, ping: 1, dashboard: 1, listEmployees: 1, listMonth: 1, getSlip: 1, employeeSlips: 1,
-    listUsers: 1, getSettings: 1, listLogs: 1, getRoster: 1, listKiosks: 1,
+    listUsers: 1, getSettings: 1, listLogs: 1, getRoster: 1, listKiosks: 1, load: 1,
 };
 
 /**
@@ -92,9 +93,17 @@ const READ_ACTIONS_ = {
 function dispatchOnce_(req) {
     const id = req && typeof req.req_id === "string" && /^[A-Za-z0-9-]{8,64}$/.test(req.req_id) ? req.req_id : "";
     if (!id) return dispatch_(req);
+    // A saved reply is handed back before anyone is asked who they are, so it must be worth nothing to
+    // anyone else. It is filed under the request AND under something only its sender has: the session,
+    // for whoever is logged in; and for the actions that need no login — a login's reply IS a session —
+    // a fingerprint of what was sent, the password included. The phone that retries sends the very same
+    // thing and is answered as before; a request id on its own opens nothing. (The same as Groovy Kiosk.)
+    const acts = actions_();
+    const def = Object.prototype.hasOwnProperty.call(acts, req.action) ? acts[req.action] : null;
+    if (!def) return dispatch_(req);
     const isRead = !!READ_ACTIONS_[req.action];
     const cache = CacheService.getScriptCache();
-    const key = "rq_" + id;
+    const key = "rq_" + id + "_" + (def.public ? sentMark_(req.payload) : typeof req.token === "string" ? req.token.slice(0, 24) : "");
     const seen = cache.get(key);
     if (seen === "PENDING")
         return {
@@ -112,7 +121,9 @@ function dispatchOnce_(req) {
     cache.put(key, "PENDING", 120); // a retry arriving while this runs waits instead of running again
     const res = dispatch_(req);
     try {
-        const out = JSON.stringify(res);
+        // a login's own answer is kept for a retry, but not the figures that came along with it
+        const keep = res.data && res.data.loaded ? Object.assign({}, res, { data: Object.assign({}, res.data, { loaded: undefined }) }) : res;
+        const out = JSON.stringify(keep);
         // failures aren't kept, so a retry can try again; big replies can't be cached (100 KB limit).
         // A save is remembered for 6 hours (the cache's limit): a phone locked mid-save can retry much later.
         if (res.success && out.length < 90000) cache.put(key, out, isRead ? 120 : 21600);
@@ -121,6 +132,12 @@ function dispatchOnce_(req) {
         cache.remove(key);
     }
     return res;
+}
+
+// a fingerprint of a request's contents: the same contents give the same mark, and nothing can be read back out of it
+function sentMark_(payload) {
+    const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(payload === undefined ? {} : payload), Utilities.Charset.UTF_8);
+    return Utilities.base64Encode(bytes).slice(0, 24);
 }
 
 function doGet() {
@@ -147,10 +164,54 @@ function dispatch_(req) {
         const res = def.fn(req.payload || {}, ctx) || {};
         return { success: true, message: res.message || "", data: res.data === undefined ? null : res.data };
     } catch (err) {
-        if (err && err.isAppError) return { success: false, code: err.code, message: err.message };
-        console.error("API " + action + ":", err && err.stack ? err.stack : err);
-        return { success: false, code: "SERVER", message: "Something went wrong. Please try again." };
+        return failed_(action, err);
     }
+}
+
+function failed_(action, err) {
+    if (err && err.isAppError) return { success: false, code: err.code, message: err.message };
+    console.error("API " + action + ":", err && err.stack ? err.stack : err);
+    return { success: false, code: "SERVER", message: "Something went wrong. Please try again." };
+}
+
+/* ---------- several reads in one request ---------- */
+
+// Most of what a phone waits for is the trip to Google and the signing in, not the sheets: six screens
+// asked for one by one cost six of each. Asked for together they cost one, and a sheet that several of
+// them need is read once (REQ_CACHE_). The answers are the very same.
+const MAX_READS_ = 40;
+
+/**
+ * Run a list of { action, payload } for someone already signed in. Only reads, and each one is checked
+ * against its own list of roles, exactly as if it had been asked for by itself: one that is refused or
+ * fails comes back as its own error and the others are answered. `role` on an item means "only if that
+ * is my role" — at login the app doesn't know yet — and gives null otherwise.
+ */
+function runReads_(list, ctx) {
+    const acts = actions_();
+    return list.map((r) => {
+        const name = r && typeof r.action === "string" ? r.action : "";
+        if (r && r.role && r.role !== ctx.user.role) return null;
+        try {
+            const def = Object.prototype.hasOwnProperty.call(acts, name) ? acts[name] : null;
+            if (!def || def.public || name === "load" || !Object.prototype.hasOwnProperty.call(READ_ACTIONS_, name)) fail_("Unknown action", "BAD_ACTION");
+            if (def.roles.indexOf(ctx.user.role) < 0) fail_("You don't have permission to do this", "FORBIDDEN");
+            const res = def.fn(r.payload || {}, ctx) || {};
+            return { success: true, data: res.data === undefined ? null : res.data };
+        } catch (err) {
+            return failed_(name, err);
+        }
+    });
+}
+
+function checkReads_(list) {
+    if (!Array.isArray(list) || !list.length) fail_("There is nothing to load", "BAD_REQUEST");
+    if (list.length > MAX_READS_) fail_("Too much to load at once", "BAD_REQUEST");
+    return list;
+}
+
+function apiLoad_(p, ctx) {
+    return { data: runReads_(checkReads_(p.reads), ctx) };
 }
 
 function apiBootstrap_(p, ctx) {

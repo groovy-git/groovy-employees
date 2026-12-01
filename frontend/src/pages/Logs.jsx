@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { History } from "lucide-react";
 import { useApp } from "../store";
-import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
+import { READ } from "../lib/load";
 import { fmtDateTime } from "../lib/format";
-import TopBar, { Updating } from "../components/TopBar";
+import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Empty, SearchBar, SkeletonList } from "../components/ui";
 
 export default function Logs() {
@@ -16,16 +16,14 @@ export default function Logs() {
     const t = setTimeout(() => setQ(typed), typed ? 350 : 0);
     return () => clearTimeout(t);
   }, [typed]);
-  const { data: list, loading } = useCachedFetch(
-    `ge_logs_${q || "all"}`,
-    () => api("listLogs", { q, limit: 300 }).then((r) => r.data),
-    [q],
-    (e) => toast(e.message, "error"),
-  );
+  const read = READ.logs(q);
+  const fetched = useCachedFetch(read.key, read.action, read.payload, (e) => toast(e.message, "error"));
+  const { data: list, loading } = fetched;
   return (
     <>
       <TopBar title="Activity log" back="more" right={loading && list ? <Updating /> : null} />
       <div className="page">
+        <OldFigures q={fetched} />
         <SearchBar value={typed} onChange={setTyped} placeholder="Search a name, an action or a month" />
         {!list ? (
           <div className="mt"><SkeletonList /></div>
