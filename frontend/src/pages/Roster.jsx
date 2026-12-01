@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, MessageCircle, Minus, Plus, Printer, Share2, Store, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, CopyPlus, Plus, Share2, Store, UserPlus, Users } from "lucide-react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
@@ -7,20 +7,30 @@ import { runBusy } from "../lib/busy";
 import { navigate } from "../lib/router";
 import { fmtDateTime, isAdmin, monthLabel, plural, shiftMonth, thisMonth, validMonth } from "../lib/format";
 import {
-  SHIFTS, copyFrom, coverage, dayAt, dayOff, editList, halves, kioskTable, kioskText, loadEdits, monthDates, otherUnsaved, overlap,
-  overlapWords, parseDay, personTable, personText, putEdit, rebaseEdits, shiftHere, shiftHours, shiftOf, shortNames, splitDay, storeEdits, withShift,
+  SHIFTS, copyFrom, coverage, dayAt, dayOff, editList, halves, loadEdits, monthDates, otherUnsaved, othersAt, overlap, overlapWords, parseDay,
+  putEdit, rebaseEdits, shiftHours, shiftOf, shortNames, storeEdits,
 } from "../lib/roster";
-import { copyText, printHtml, tablePrintHtml, whatsappLink, whatsappText } from "../lib/print";
-import { canSharePicture, copyPicture, kioskPicture, personPicture, rosterPicture, savePicture } from "../lib/rosterImage";
 import TopBar, { Updating } from "../components/TopBar";
-import { Chips, Empty, Field, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
+import RosterPerson from "../components/RosterPerson";
+import { CellSheet, PersonSheet, ShareSheet } from "../components/RosterSheets";
+import { Chips, Empty, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
 
+// what was last looked at on this device: the kiosk, the person, and which of the two ways
 const KIOSK_KEY = "ge_roster_kiosk";
-const lastKiosk = () => {
+const WHO_KEY = "ge_roster_person";
+const VIEW_KEY = "ge_roster_view";
+const recall = (key) => {
   try {
-    return Number(localStorage.getItem(KIOSK_KEY)) || 0;
+    return localStorage.getItem(key) || "";
   } catch {
-    return 0;
+    return "";
+  }
+};
+const remember = (key, value) => {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    /* private mode */
   }
 };
 
@@ -35,10 +45,14 @@ function RosterMonth({ month }) {
   const admin = isAdmin(user);
   const { data, loading, reload, put } = useCachedFetch(`ge_roster_${month}`, () => api("getRoster", { month }).then((r) => r.data), [month], (e) => toast(e.message, "error"));
   const [edits, setEdits] = useState(() => loadEdits(month));
-  const [kioskId, setKioskId] = useState(lastKiosk);
+  const [view, setView] = useState(() => (recall(VIEW_KEY) === "person" ? "person" : "kiosk"));
+  const [kioskId, setKioskId] = useState(() => Number(recall(KIOSK_KEY)) || 0);
+  const [whoId, setWhoId] = useState(() => Number(recall(WHO_KEY)) || 0);
   const [cover, setCover] = useState({}); // kiosk id → people added to its grid who have no shift there yet
-  const [cell, setCell] = useState(null); // { person, d } being changed
-  const [personId, setPersonId] = useState(null);
+  const [cell, setCell] = useState(null); // { person, d, kioskId } being changed
+  const [personId, setPersonId] = useState(null); // whose many dates are being filled
+  const [fillAt, setFillAt] = useState(0); // …and at which kiosk, from a person's own month
+  const [mobiles, setMobiles] = useState(null); // an admin's, fetched when first needed; never stored
   const [adding, setAdding] = useState(false);
   const [share, setShare] = useState(null); // "kiosk" or a person's id
   const [busy, setBusy] = useState(false);
@@ -114,11 +128,24 @@ function RosterMonth({ month }) {
   const kiosk = data.kiosks.find((k) => k.id === kioskId) || data.kiosks[0];
   const chooseKiosk = (id) => {
     setKioskId(id);
-    try {
-      localStorage.setItem(KIOSK_KEY, String(id));
-    } catch {
-      /* private mode */
-    }
+    remember(KIOSK_KEY, id);
+  };
+  const byPerson = view === "person";
+  const who = data.people.find((p) => p.id === whoId) || data.people[0] || null;
+  const chooseView = (v) => {
+    setView(v);
+    remember(VIEW_KEY, v);
+  };
+  const chooseWho = (id) => {
+    setWhoId(id);
+    remember(WHO_KEY, id);
+  };
+  // from the kiosk's grid to one person's month
+  const openMonth = (id) => {
+    setPersonId(null);
+    chooseWho(id);
+    chooseView("person");
+    window.scrollTo(0, 0);
   };
 
   // a date as it stands on the screen: the change not saved yet, or what is saved
@@ -166,6 +193,13 @@ function RosterMonth({ month }) {
   // someone here with half a day at another kiosk whose times run into each other
   const clashing = dates.filter(({ d }) => people.some((p) => employed(p, d) && dayAt(valueOf(p, d), kiosk.id).here && overlap(valueOf(p, d), data.kiosks))).length;
 
+  // the kiosk a person's date starts at: where they are that day, else their own, else the first open one
+  const kioskFor = (p, d) => {
+    const open = data.kiosks.filter((k) => k.active);
+    const there = d ? (parseDay(valueOf(p, d))?.parts || []).map((x) => x.kiosk) : [];
+    const own = data.kiosks.find((k) => k.id === p.kiosk_id);
+    return there.includes(p.kiosk_id) ? p.kiosk_id : there[0] || (own && own.active ? own.id : (open[0] || data.kiosks[0]).id);
+  };
   const setDay = (p, d, v) => setEdits((cur) => putEdit(cur, p, d, v));
   const setMany = (changes) => setEdits((cur) => changes.reduce((acc, c) => putEdit(acc, c.person, c.d, c.v), cur));
 
@@ -190,13 +224,13 @@ function RosterMonth({ month }) {
     if (await confirm({ title: "Discard your changes?", text: `${plural("date", list.length)} in ${monthLabel(month)} will go back to what is saved.`, okText: "Discard", danger: true })) setEdits({});
   };
 
-  const copyLast = async () => {
+  const copyLast = async (list) => {
     const prev = shiftMonth(month, -1);
     try {
       const before = (await runBusy("Reading last month…", () => api("getRoster", { month: prev }))).data;
       const open = new Set(data.kiosks.filter((k) => k.active).map((k) => k.id));
       const changes = [];
-      own.forEach((p) => {
+      list.forEach((p) => {
         const old = before.people.find((x) => x.id === p.id);
         if (!old) return;
         dates.forEach(({ d }) => {
@@ -225,21 +259,34 @@ function RosterMonth({ month }) {
     }
   };
 
-  const openShare = (what) => (dirty ? toast("Save the roster first, so what you share is what is saved.", "warn", 3500) : setShare(what));
+  // an admin can message someone straight from their roster. The numbers come from the admins' own list
+  // (the roster itself has none, so a manager's app never receives one) and are kept only on this screen.
+  const loadMobiles = () => {
+    if (!admin || mobiles) return;
+    api("listEmployees")
+      .then((r) => setMobiles(Object.fromEntries(r.data.map((e) => [e.id, e.phone]))))
+      .catch(() => setMobiles({}));
+  };
+  const openShare = (what) => {
+    if (dirty) return toast("Save the roster first, so what you share is what is saved.", "warn", 3500);
+    if (what !== "kiosk") loadMobiles();
+    setShare(what);
+  };
 
   const person = personId && data.people.find((p) => p.id === personId);
+  const cellKiosk = (cell && cell.kioskId && data.kiosks.find((k) => k.id === cell.kioskId)) || kiosk;
   const unsaved = otherUnsaved(month);
 
   return (
     <>
       <TopBar
         title="Roster"
-        sub={kiosk.name}
+        sub={byPerson ? who && who.name : kiosk.name}
         right={
           <>
             {loading && <Updating />}
-            {people.length > 0 && (
-              <button className="icon-btn" onClick={() => openShare("kiosk")} aria-label="Share this month">
+            {(byPerson ? who : people.length > 0) && (
+              <button className="icon-btn" onClick={() => openShare(byPerson ? who.id : "kiosk")} aria-label="Share this month">
                 <Share2 size={20} />
               </button>
             )}
@@ -248,7 +295,17 @@ function RosterMonth({ month }) {
       />
       <div className={"page" + (dirty ? " has-bar" : "")}>
         {nav}
-        {data.kiosks.length > 1 && (
+        <div className="mt">
+          <Seg
+            value={view}
+            onChange={chooseView}
+            options={[
+              { value: "kiosk", label: "By kiosk" },
+              { value: "person", label: "By person" },
+            ]}
+          />
+        </div>
+        {!byPerson && data.kiosks.length > 1 && (
           <div className="mt">
             <Chips value={kiosk.id} onChange={chooseKiosk} options={data.kiosks.map((k) => ({ value: k.id, label: k.name + (k.active ? "" : " (closed)") }))} />
           </div>
@@ -260,7 +317,34 @@ function RosterMonth({ month }) {
           </div>
         ))}
 
-        {people.length === 0 ? (
+        {byPerson ? (
+          <RosterPerson
+            p={who}
+            people={data.people}
+            names={shortNames(data.people)}
+            unsaved={edits}
+            dates={dates}
+            month={month}
+            today={data.today}
+            kiosks={data.kiosks}
+            valueOf={valueOf}
+            editOf={editOf}
+            employed={employed}
+            offs={who ? offsOf(who) : null}
+            admin={admin}
+            dirty={dirty}
+            loading={loading}
+            onWho={chooseWho}
+            onDay={(d) => setCell({ person: who, d, kioskId: kioskFor(who, d) })}
+            onFill={() => {
+              setFillAt(kioskFor(who));
+              setPersonId(who.id);
+            }}
+            onCopy={() => copyLast([who])}
+            onShare={() => openShare(who.id)}
+            onOffs={(value) => saveOffs(who, value)}
+          />
+        ) : people.length === 0 ? (
           <Empty
             icon={Users}
             title="Nobody at this kiosk"
@@ -270,7 +354,7 @@ function RosterMonth({ month }) {
         ) : (
           <>
             <div className="row wrap mt" style={{ gap: 8 }}>
-              <button className="btn secondary small" onClick={copyLast} disabled={loading}>
+              <button className="btn secondary small" onClick={() => copyLast(own)} disabled={loading}>
                 <CopyPlus size={16} /> Copy last month
               </button>
               {canCover.length > 0 && (
@@ -380,9 +464,11 @@ function RosterMonth({ month }) {
           v={valueOf(cell.person, cell.d)}
           edit={editOf(cell.person, cell.d)}
           saved={savedOf(cell.person, cell.d)}
-          kiosk={kiosk}
+          kiosk={cellKiosk}
           kiosks={data.kiosks}
           used={offsOf(cell.person).used}
+          others={cell.kioskId ? othersAt(data.people, cell.person, cell.d, cellKiosk.id, valueOf) : null}
+          onKiosk={cell.kioskId ? (id) => setCell({ ...cell, kioskId: id }) : null}
           onClose={() => setCell(null)}
           onPick={(v) => {
             setDay(cell.person, cell.d, v);
@@ -396,11 +482,13 @@ function RosterMonth({ month }) {
           admin={admin}
           month={month}
           dates={dates}
-          kiosk={kiosk}
+          kiosk={(byPerson && data.kiosks.find((k) => k.id === fillAt)) || kiosk}
           kiosks={data.kiosks}
           used={offsOf(person).used}
           valueOf={valueOf}
           employed={employed}
+          onKiosk={byPerson ? setFillAt : null}
+          onOpen={byPerson ? null : () => openMonth(person.id)}
           onClose={() => setPersonId(null)}
           onFill={(changes) => {
             setMany(changes);
@@ -442,7 +530,21 @@ function RosterMonth({ month }) {
           </div>
         </Sheet>
       )}
-      {share && <ShareSheet what={share} data={data} month={month} kiosk={kiosk} people={people} onClose={() => setShare(null)} />}
+      {share && (
+        <ShareSheet
+          key={share}
+          what={share}
+          data={data}
+          month={month}
+          kiosk={kiosk}
+          people={people}
+          order={byPerson ? data.people : people}
+          admin={admin}
+          mobiles={mobiles}
+          onNext={openShare}
+          onClose={() => setShare(null)}
+        />
+      )}
       {confirmNode}
     </>
   );
@@ -475,330 +577,5 @@ function Cell({ p, d, v, edit, over, employed, kiosk, kiosks, onTap }) {
       )}
       {over && <small>unpaid</small>}
     </button>
-  );
-}
-
-// what a date says, in words, for the sheets
-function words(v, kiosks) {
-  const d = parseDay(v);
-  if (!d) return "not filled in";
-  if (d.off) return "Off";
-  return d.parts.map((x) => `${shiftOf(x.shift).label} at ${(kiosks.find((k) => k.id === x.kiosk) || { name: "another kiosk" }).name}`).join(" and ");
-}
-
-function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks, used, onClose, onPick }) {
-  const at = dayAt(v, kiosk.id);
-  const closed = !kiosk.active;
-  // what one more day off would come to, for the note under Off
-  const withOff = used - dayOff(v) + 1;
-  const nameOf = (id) => (kiosks.find((k) => k.id === id) || { name: "another kiosk" }).name;
-  const other = { M: "evening", E: "morning" };
-  // `next` is what the date becomes; a shift at a closed kiosk is only offered if it is there already
-  const option = (key, label, note, next, tone) => {
-    const both = overlap(next, kiosks);
-    return (
-      <button key={key} type="button" className={"cal-opt" + (next === v ? " on" : "")} disabled={closed && !["", "O", saved].includes(next)} onClick={() => onPick(next)}>
-        <span className={"sw rc-" + tone} />
-        <span className="grow">
-          {label}
-          {note && <small>{note}</small>}
-          {both && <small className="bad-text bold">⚠ {overlapWords(both)}</small>}
-        </span>
-      </button>
-    );
-  };
-  const rows = [];
-  const add = (key, label, note, next, tone) => rows.push({ key, label, note, next, tone });
-  SHIFTS.forEach((s) => {
-    const h = shiftHere(v, s.key, kiosk.id, kiosks);
-    const from = h.instead.length ? ` · instead of ${h.instead.map(nameOf).join(" and ")}` : "";
-    const pay = s.key === "F" ? "" : h.kept ? ` · with the ${other[s.key]} at ${nameOf(h.kept)}: full day` : " · half a day off";
-    add(s.key, s.label, shiftHours(kiosk, s.key) + pay + from, h.v, s.key);
-    // keeping the other half is the usual wish; dropping it has to be asked for by name
-    if (h.kept) add(s.key + "-only", `${s.label} only`, `Half a day off · nothing at ${[h.kept, ...h.instead].map(nameOf).join(" or ")}`, s.key + kiosk.id, s.key);
-  });
-  const shown = rows.map((r) => r.next);
-  const splits = kiosks
-    .filter((k) => k.id !== kiosk.id && k.active)
-    .flatMap((k) => ["M", "E"].map((s) => ({ key: s + k.id, shift: s, k, next: splitDay(s, kiosk.id, k.id) })))
-    .filter((x) => !shown.includes(x.next));
-  return (
-    <Sheet open onClose={onClose} title={`${person.name} · ${wd} ${d} ${monthLabel(month, true).split(" ")[0]}`}>
-      {edit && edit.clash && (
-        <div className="part-month small">
-          Someone else changed this date to <b>{words(saved, kiosks)}</b>. Yours: <b>{words(v, kiosks)}</b>. Save keeps yours.{" "}
-          <button className="link-btn" onClick={() => onPick(saved)}>Keep theirs</button>
-        </div>
-      )}
-      {at.away.length > 0 && (
-        <div className="part-month small">
-          Now: <b>{words(v, kiosks)}</b>
-        </div>
-      )}
-      {closed && <div className="part-month small">{kiosk.name} is closed, so it can't be given new shifts.</div>}
-      {rows.map((r) => option(r.key, r.label, r.note, r.next, r.tone))}
-      {splits.length > 0 && !closed && (
-        <>
-          <div className="section-label" style={{ marginBottom: 2 }}>Half here, half at another kiosk</div>
-          {splits.map((x) =>
-            option(
-              x.key,
-              `${shiftOf(x.shift).label} here, ${other[x.shift]} at ${x.k.name}`,
-              `${shiftHours(x.shift === "M" ? kiosk : x.k, "M")}, then ${shiftHours(x.shift === "M" ? x.k : kiosk, "E")} · full day`,
-              x.next,
-              x.shift,
-            ),
-          )}
-          <div className="section-label" style={{ marginBottom: 2 }}>Not working</div>
-        </>
-      )}
-      {option("O", "Off", person.offs === null ? "Not paid: they are paid for the days they work" : withOff > person.offs ? `Makes ${halves(withOff)} of ${halves(person.offs)} paid offs: ${halves(withOff - person.offs)} unpaid` : `Makes ${halves(withOff)} of ${halves(person.offs)} paid offs`, "O", "O")}
-      {v && option("clear", "Clear this date", "", "", "blank")}
-    </Sheet>
-  );
-}
-
-/* ---------- one person: fill many dates, their offs, their own roster ---------- */
-
-const WEEK = [1, 2, 3, 4, 5, 6, 0];
-const WEEK_NAMES = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-
-function PersonSheet({ p, admin, month, dates, kiosk, kiosks, used, valueOf, employed, onClose, onFill, onOffs, onShare }) {
-  const [shift, setShift] = useState("F");
-  const [from, setFrom] = useState(p.from);
-  const [to, setTo] = useState(p.to);
-  const [week, setWeek] = useState(WEEK);
-  const [blankOnly, setBlankOnly] = useState(true);
-  const [there, setThere] = useState(0); // the kiosk for the other half of the day, if any
-  const elsewhere = kiosks.filter((k) => k.id !== kiosk.id && k.active);
-  const half = shift === "M" || shift === "E";
-  const toggle = (w) => setWeek(week.includes(w) ? week.filter((x) => x !== w) : [...week, w]);
-
-  const changes = dates
-    .filter(({ d, dow }) => employed(p, d) && d >= from && d <= to && week.includes(dow))
-    .filter(({ d }) => !blankOnly || !valueOf(p, d))
-    .map(({ d }) => ({ person: p, d, v: shift === "O" ? "O" : shift === "X" ? "" : half && there ? splitDay(shift, kiosk.id, there) : withShift(valueOf(p, d), shift, kiosk.id, kiosks) }))
-    .filter((c) => c.v !== valueOf(p, c.d));
-  // what that comes to, so a half day off or an overlap is never a surprise
-  const halfDays = changes.filter((c) => dayOff(c.v) === 0.5).length;
-  const runIn = changes.map((c) => overlap(c.v, kiosks)).find(Boolean);
-  const keeping = half && !there ? changes.filter((c) => dayOff(c.v) === 0).length : 0;
-
-  const days = dates.filter(({ d }) => employed(p, d));
-  const pickDay = (label, value, set) => (
-    <Field label={label}>
-      <select className="input" value={value} onChange={(e) => set(Number(e.target.value))}>
-        {days.map(({ d, wd }) => (
-          <option key={d} value={d}>
-            {wd} {d}
-          </option>
-        ))}
-      </select>
-    </Field>
-  );
-
-  return (
-    <Sheet
-      open
-      full
-      onClose={onClose}
-      title={p.name}
-      headerRight={
-        <button className="icon-btn" onClick={onShare} aria-label={`Share ${p.name}'s roster`}>
-          <Share2 size={20} />
-        </button>
-      }
-      footer={
-        <button className="btn block big" disabled={!changes.length} onClick={() => onFill(changes)}>
-          {changes.length ? `${shift === "X" ? "Clear" : "Fill"} ${plural("date", changes.length)}` : "No dates to fill"}
-        </button>
-      }
-    >
-      {p.offs !== null && (
-        <div className="card mb">
-          <div className="row between">
-            <div>
-              <div className="bold">
-                Off {halves(used)} of {halves(p.offs)} in {monthLabel(month)}
-              </div>
-              <div className="tiny muted">
-                {used > p.offs ? `${halves(used - p.offs)} unpaid` : used < p.offs ? `${halves(p.offs - used)} not taken so far` : "All paid offs used"}
-                {p.offs_own !== "" ? ` · usually ${halves(p.offs_usual)}` : ""}
-              </div>
-            </div>
-            {admin && (
-              <div className="row" style={{ gap: 4 }}>
-                <button className="icon-btn soft" disabled={p.offs <= 0} onClick={() => onOffs(String(Math.max(0, p.offs - 1)))} aria-label="One paid off less this month">
-                  <Minus size={18} />
-                </button>
-                <button className="icon-btn soft" disabled={p.offs >= 31} onClick={() => onOffs(String(p.offs + 1))} aria-label="One paid off more this month">
-                  <Plus size={18} />
-                </button>
-              </div>
-            )}
-          </div>
-          {admin && (
-            <div className="tiny muted" style={{ marginTop: 6 }}>
-              Changes paid offs for this month only. The usual number is on their profile.{" "}
-              {p.offs_own !== "" && (
-                <button className="link-btn" style={{ padding: 0, fontSize: "inherit" }} onClick={() => onOffs("")}>
-                  Back to {halves(p.offs_usual)}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="field">
-        <label>Fill with</label>
-        <Seg
-          wrap
-          value={shift}
-          onChange={setShift}
-          options={[...(kiosk.active ? SHIFTS.map((s) => ({ value: s.key, label: s.label })) : []), { value: "O", label: "Off" }, { value: "X", label: "Clear" }]}
-        />
-        <div className="hint">{shift === "O" ? "A day off" : shift === "X" ? "Empties the dates" : `${kiosk.name}, ${shiftHours(kiosk, shift)}`}</div>
-      </div>
-      {half && elsewhere.length > 0 && (
-        <Field label={shift === "M" ? "Evening of the same day" : "Morning of the same day"}>
-          <select className="input" value={there} onChange={(e) => setThere(Number(e.target.value))}>
-            <option value={0}>Not at another kiosk</option>
-            {elsewhere.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.name}, {shiftHours(k, shift === "M" ? "E" : "M")}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <div className="grid-2">
-        {pickDay("From", from, setFrom)}
-        {pickDay("To", to, setTo)}
-      </div>
-      <div className="field">
-        <label>On these days</label>
-        <div className="week-pick">
-          {WEEK.map((w) => (
-            <button key={w} type="button" className={week.includes(w) ? "on" : ""} aria-pressed={week.includes(w)} onClick={() => toggle(w)}>
-              {WEEK_NAMES[w]}
-            </button>
-          ))}
-        </div>
-      </div>
-      <label className="row" style={{ minHeight: 44 }}>
-        <input type="checkbox" checked={shift !== "X" && blankOnly} disabled={shift === "X"} onChange={(e) => setBlankOnly(e.target.checked)} style={{ width: 22, height: 22, accentColor: "var(--brown)", flex: "none" }} />
-        <span>Only dates not filled in yet</span>
-      </label>
-      {half && changes.length > 0 && (
-        <div className="days-sum small">
-          {halfDays > 0 && <span>{plural("half day", halfDays)} off</span>}
-          {changes.length - halfDays > 0 && <span>{plural("full day", changes.length - halfDays)}</span>}
-          {keeping > 0 && <span>{plural("date", keeping)} keep the other half at another kiosk</span>}
-          {runIn && <span className="bad-text bold">⚠ {overlapWords(runIn)}</span>}
-        </div>
-      )}
-    </Sheet>
-  );
-}
-
-/* ---------- sharing what is saved ---------- */
-
-function ShareSheet({ what, data, month, kiosk, people, onClose }) {
-  const { toast, settings } = useApp();
-  const [pic, setPic] = useState(null);
-  const [failed, setFailed] = useState(false);
-  const [asText, setAsText] = useState(false);
-  const person = what === "kiosk" ? null : data.people.find((p) => p.id === what);
-  const valueOf = (p, d) => p.days[d] || "";
-  const args = person ? { person, kiosks: data.kiosks, month, valueOf } : { kiosk, kiosks: data.kiosks, month, people, valueOf };
-  const text = person ? personText(args) : kioskText(args);
-  const title = `${person ? person.name : kiosk.name} · ${monthLabel(month)}`;
-  // the kiosk's table needs a fixed-width face on WhatsApp; one person's list is plain lines
-  const message = person ? text : whatsappText(text);
-
-  // the picture is made as soon as this opens: a phone only lets a share start right inside the tap
-  useEffect(() => {
-    let live = true;
-    let made = null;
-    rosterPicture(
-      person ? personPicture(args) : kioskPicture(args),
-      { left: settings.business_name || "", right: data.updated_at ? `Last saved ${fmtDateTime(data.updated_at)}` : "" },
-      `${person ? person.name : kiosk.name}-${month}`,
-    )
-      .then((p) => {
-        made = p;
-        if (live) setPic(p);
-        else URL.revokeObjectURL(p.url);
-      })
-      .catch(() => live && (setFailed(true), setAsText(true)));
-    return () => {
-      live = false;
-      if (made) URL.revokeObjectURL(made.url);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // a phone: its share menu, with WhatsApp in it. A computer: copied, to paste into the chat.
-  const phone = window.matchMedia("(pointer: coarse)").matches;
-  const direct = phone && pic && canSharePicture(pic.file);
-  const save = (why) => {
-    savePicture(pic);
-    toast(why, "success", 5000);
-  };
-  const send = async () => {
-    if (direct) {
-      try {
-        await navigator.share({ files: [pic.file] });
-      } catch (ex) {
-        if (ex.name !== "AbortError") save("Picture saved. Attach it in WhatsApp.");
-      }
-      return;
-    }
-    if (!phone && (await copyPicture(pic.file))) toast("Picture copied. Open the chat in WhatsApp and press Ctrl+V.", "success", 5000);
-    else save("Picture saved. Attach it in WhatsApp.");
-  };
-
-  return (
-    <Sheet open full onClose={onClose} title={title}>
-      <button className="btn wa block" disabled={!pic} onClick={send}>
-        <MessageCircle size={18} /> WhatsApp
-      </button>
-      <div className="grid-2" style={{ marginTop: 10 }}>
-        <button className="btn secondary" onClick={() => printHtml(tablePrintHtml(person ? personTable(args) : kioskTable(args)))}>
-          <Printer size={18} /> Print
-        </button>
-        <button className="btn secondary" disabled={!pic} onClick={() => save("Picture saved")}>
-          <Download size={18} /> Save picture
-        </button>
-      </div>
-      <div className="tiny muted" style={{ margin: "8px 0 10px" }}>
-        {failed
-          ? "The picture couldn't be made on this device, so here is the roster as text."
-          : direct || !pic
-            ? "Sends this picture. Choose WhatsApp in the menu that opens, then the chat or group."
-            : phone
-              ? "Saves this picture, for you to attach in WhatsApp."
-              : "Copies this picture, for you to paste into the chat in WhatsApp."}
-      </div>
-      {pic ? <img className="roster-pic" src={pic.url} width={pic.width} height={pic.height} alt={`Roster: ${title}`} /> : !failed && <div className="skeleton" style={{ height: 420 }} />}
-      {!failed && (
-        <button className="link-btn" style={{ marginTop: 10 }} onClick={() => setAsText(!asText)}>
-          {asText ? "Hide the text" : "Send as text instead"}
-        </button>
-      )}
-      {asText && (
-        <>
-          <div className="grid-2 mb" style={{ marginTop: 6 }}>
-            <a className="btn secondary" href={whatsappLink("", message)} target="_blank" rel="noreferrer">
-              <MessageCircle size={18} /> Text
-            </a>
-            <button className="btn secondary" onClick={async () => ((await copyText(message)) ? toast("Roster copied", "success") : toast("Couldn't copy — select the text below and copy it by hand", "warn", 4000))}>
-              <Copy size={18} /> Copy text
-            </button>
-          </div>
-          <pre className="slip-text">{text}</pre>
-        </>
-      )}
-    </Sheet>
   );
 }

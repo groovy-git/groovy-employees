@@ -146,18 +146,86 @@ export function shortNames(people) {
   });
 }
 
+/** What a date says, in words: "Morning at Kondhwa and Evening at Kalyani Nagar". */
+export function shiftWords(v, kiosks) {
+  const d = parseDay(v);
+  if (!d) return "not filled in";
+  if (d.off) return "Off";
+  return d.parts.map((x) => `${shiftOf(x.shift).label} at ${(kiosks.find((k) => k.id === x.kiosk) || { name: "another kiosk" }).name}`).join(" and ");
+}
+
+/** Three letters for each kiosk, never the same for two: { 1: "Kon", 2: "Kal" }. */
+export function kioskCodes(kiosks) {
+  const out = {};
+  const taken = new Set();
+  kiosks.forEach((k) => {
+    const letters = [...String(k.name).replace(/[^\p{L}\p{N}]/gu, "")];
+    const two = letters.slice(0, 2).join("");
+    const last = String(k.name).trim().split(/\s+/).pop()[0] || "";
+    const tries = [letters.slice(0, 3).join(""), two + last, ...letters.slice(3).map((x) => two + x), two + k.id];
+    out[k.id] = tries.find((t) => t && !taken.has(t.toLowerCase())) || String(k.id);
+    taken.add(out[k.id].toLowerCase());
+  });
+  return out;
+}
+
+/**
+ * One person's month in figures: days worked at each kiosk (a half shift is half a day), dates not filled
+ * in, and dates whose times at two kiosks overlap. Their own kiosk comes first.
+ */
+export function personSummary(p, dates, valueOf, kiosks) {
+  const days = {};
+  let blank = 0;
+  let overlaps = 0;
+  dates.forEach(({ d }) => {
+    if (d < p.from || d > p.to) return;
+    const v = valueOf(p, d);
+    const day = parseDay(v);
+    if (!day) blank++;
+    else day.parts.forEach((x) => (days[x.kiosk] = (days[x.kiosk] || 0) + (x.shift === "F" ? 1 : 0.5)));
+    if (overlap(v, kiosks)) overlaps++;
+  });
+  return {
+    blank,
+    overlaps,
+    kiosks: kiosks
+      .filter((k) => days[k.id])
+      .map((k) => ({ id: k.id, name: k.name, days: days[k.id] }))
+      .sort((a, b) => (b.id === p.kiosk_id) - (a.id === p.kiosk_id)),
+  };
+}
+
+/**
+ * Who else is at a kiosk on a date, for someone changing one person's day: { list: ["Imran Full", …],
+ * gap } — `gap` says which half nobody else covers.
+ */
+export function othersAt(people, person, d, kioskId, valueOf) {
+  const names = shortNames(people);
+  const list = [];
+  const rest = [];
+  people.forEach((p, i) => {
+    if (p.id === person.id || d < p.from || d > p.to) return;
+    const v = valueOf(p, d);
+    const at = dayAt(v, kioskId);
+    const own = p.kiosk_id === kioskId;
+    rest.push({ v, own });
+    if (at.here) list.push(`${names[i]} ${shiftOf(at.here).label}`);
+    else if (own && at.off) list.push(`${names[i]} Off`);
+  });
+  const c = coverage(rest, kioskId);
+  return { list, gap: !c.morning && !c.evening ? "nobody else" : !c.morning ? "nobody else in the morning" : !c.evening ? "nobody else in the evening" : "" };
+}
+
 /* ---------- the roster as text, for WhatsApp ---------- */
 
-const at3 = (kiosk) => "@" + (kiosk ? kiosk.name.slice(0, 3) : "?");
-
 // one date in a kiosk's table: what they do here, else where they are
-function cellText(v, kioskId, kiosks, employed) {
+function cellText(v, kioskId, codes, employed) {
   if (!employed) return "";
   const at = dayAt(v, kioskId);
   if (at.blank) return "-";
   if (at.off) return "Off";
   if (at.here) return shiftOf(at.here).short;
-  return at3(kiosks.find((k) => k.id === at.away[0].kiosk));
+  return "@" + (codes[at.away[0].kiosk] || "?");
 }
 
 // names cut to fit a column; two that would look the same keep the last name's initial: "SamK", "SamP"
@@ -173,10 +241,11 @@ function fitNames(people, width) {
 /** One kiosk's month in fixed-width columns. Narrow enough for a phone with up to four people. */
 export function kioskText({ kiosk, kiosks, month, people, valueOf }) {
   const width = people.length <= 3 ? 7 : people.length === 4 ? 6 : 5;
+  const codes = kioskCodes(kiosks);
   const names = fitNames(people, width - 1).map((n) => n.padEnd(width));
-  const away = people.some((p) => monthDates(month).some(({ d }) => /^@/.test(cellText(valueOf(p, d), kiosk.id, kiosks, true))));
+  const away = people.some((p) => monthDates(month).some(({ d }) => /^@/.test(cellText(valueOf(p, d), kiosk.id, codes, true))));
   const lines = monthDates(month).map(({ d, wd }) =>
-    `${String(d).padStart(2)} ${wd} ${people.map((p) => cellText(valueOf(p, d), kiosk.id, kiosks, d >= p.from && d <= p.to).padEnd(width)).join("")}`.trimEnd(),
+    `${String(d).padStart(2)} ${wd} ${people.map((p) => cellText(valueOf(p, d), kiosk.id, codes, d >= p.from && d <= p.to).padEnd(width)).join("")}`.trimEnd(),
   );
   return [
     `${kiosk.name} Roster - ${monthLabel(month)}`,

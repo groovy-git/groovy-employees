@@ -68,6 +68,7 @@ Some salespeople work only at events and have no monthly salary. On their profil
 
 **Roster** shows one month of one kiosk: dates down, people across. Admins and managers can both fill it in, for every kiosk, past dates included.
 
+- **By person** (the switch under the month) is one person's whole month as a calendar, whatever kiosks they work at. Tap a date to change it: the kiosk is chosen at the top, and it says who else is there that day. **Fill many dates** and **Copy last month** are for that person only. Both ways are the same roster: a change in one shows in the other.
 - **Shifts** come from the kiosk's timings. Full is the whole day. Morning and Evening split it where the half shifts change (halfway, unless you set it).
 - **One date:** tap its box. **Many dates:** tap the person's name, choose the shift, the dates and the weekdays. **Copy last month** fills the dates not filled in with the shift from the same weekday four or five weeks earlier; offs are not copied.
 - **Covering at another kiosk:** tap **Add cover** and give them a shift there. Their own kiosk shows where they are.
@@ -76,6 +77,7 @@ Some salespeople work only at events and have no monthly salary. On their profil
 - **Save** sends your changes. Until then they stay on this device, even if you leave the screen, until you log out or close the app. If someone else changed the same date meanwhile, nothing is saved and that date is marked in red to check.
 - **Warnings:** a date says **No morning**, **No evening** or **Nobody** when the kiosk isn't covered, and a day off beyond the paid ones says **unpaid**.
 - **Share** (top right) sends the kiosk's month to WhatsApp as a picture of the table, saves the picture, or prints it. From a person's sheet, it is their own month. On a phone, choose WhatsApp in the menu that opens; on a computer the picture is copied, to paste into the chat. **Send as text instead** is there too.
+- **Each person their own:** in By person, **Share with …**; from a kiosk's share screen, **Send each person their own**. **Next** goes on to the next person. WhatsApp can't open a chosen chat with a picture in it, so you pick the chat for the picture. An admin also has **Message … (text)**, which opens that person's own chat with the roster as text. Managers don't have it: mobile numbers are never sent to their app.
 
 **What it means for pay**
 
