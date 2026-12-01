@@ -113,11 +113,18 @@ const MARK_LABELS_ = [
     ["event", "Event days"],
 ];
 
-/** [[label, ["2nd", "24th"]], …] for each kind with dates marked — none for a slip without dates. */
+/**
+ * [[label, ["2nd", "24th"]], …] for each kind with dates marked — none for a slip without dates. A day
+ * away from the kiosk at an event is under both: "Unpaid off" and "Event days".
+ */
 function markLines_(s) {
     const marks = s.day_marks || {};
     const days = Object.keys(marks).map(Number).sort((a, b) => a - b);
-    return MARK_LABELS_.map((k) => [k[1], days.filter((d) => marks[d] === k[0]).map(ordinal_)]).filter((l) => l[1].length);
+    const is = (d, kind) => {
+        const parts = markParts_(marks[d]);
+        return !!parts && (kind === "event" ? parts.event : parts.off === kind);
+    };
+    return MARK_LABELS_.map((k) => [k[1], days.filter((d) => is(d, k[0])).map(ordinal_)]).filter((l) => l[1].length);
 }
 
 // "  Unpaid off : 3rd, 25th" — dates past the slip's width carry on below, lined up under the first

@@ -3,7 +3,7 @@ import { CalendarDays, ChevronRight, Copy, Download, MessageCircle, Minus, Plus,
 import { useApp } from "../store";
 import { fmtDateTime, monthLabel, plural } from "../lib/format";
 import {
-  SHIFTS, dayAt, dayOff, firstName, halves, kioskTable, kioskText, overlap, overlapWords, parseDay, personTable, personText, shiftHere,
+  SHIFTS, dayAt, dayOff, firstName, halves, isEvent, kioskTable, kioskText, overlap, overlapWords, parseDay, personTable, personText, shiftHere,
   shiftHours, shiftOf, shiftWords as words, splitDay, withShift,
 } from "../lib/roster";
 import { copyText, printHtml, tablePrintHtml, whatsappLink, whatsappText } from "../lib/print";
@@ -19,15 +19,19 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
   // a closed kiosk only where they already have a shift
   const choice = kiosks.filter((k) => k.active || k.id === kiosk.id || (parseDay(v)?.parts || []).some((x) => x.kiosk === k.id));
   const closed = !kiosk.active;
-  // what one more day off would come to, for the note under Off
-  const withOff = used - dayOff(v) + 1;
+  // what this date would come to as an off, a day at an event, or half a day with one
+  const usesOff = (size) => {
+    const total = used - dayOff(v) + size;
+    if (person.offs === null) return "Not paid: they are paid for the days they work";
+    return `Makes ${halves(total)} of ${halves(person.offs)} paid offs` + (total > person.offs ? `: ${halves(total - person.offs)} unpaid` : "");
+  };
   const nameOf = (id) => (kiosks.find((k) => k.id === id) || { name: "another kiosk" }).name;
   const other = { M: "evening", E: "morning" };
   // `next` is what the date becomes; a shift at a closed kiosk is only offered if it is there already
   const option = (key, label, note, next, tone) => {
     const both = overlap(next, kiosks);
     return (
-      <button key={key} type="button" className={"cal-opt" + (next === v ? " on" : "")} disabled={closed && !["", "O", saved].includes(next)} onClick={() => onPick(next)}>
+      <button key={key} type="button" className={"cal-opt" + (next === v ? " on" : "")} disabled={closed && !["", "O", "V", saved].includes(next)} onClick={() => onPick(next)}>
         <span className={"sw rc-" + tone} />
         <span className="grow">
           {label}
@@ -42,12 +46,14 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
   SHIFTS.forEach((s) => {
     const h = shiftHere(v, s.key, kiosk.id, kiosks);
     const from = h.instead.length ? ` · instead of ${h.instead.map(nameOf).join(" and ")}` : "";
-    const pay = s.key === "F" ? "" : h.kept ? ` · with the ${other[s.key]} at ${nameOf(h.kept)}: full day` : " · half a day off";
-    add(s.key, s.label, shiftHours(kiosk, s.key) + pay + from, h.v, s.key);
-    // keeping the other half is the usual wish; dropping it has to be asked for by name
+    const pay = s.key === "F" ? "" : h.kept ? ` · with the ${other[s.key]} at ${nameOf(h.kept)}: full day` : h.event ? " · and the event: half a day off" : " · half a day off";
+    add(s.key, s.label, shiftHours(kiosk, s.key) + pay + from + (h.noEvent ? " · no event" : ""), h.v, s.key);
+    // keeping the other half, or the event, is the usual wish; dropping it has to be asked for by name
+    if (h.event) add(s.key + "-only", `${s.label} only`, `Half a day off · no event${h.instead.length ? " · nothing at " + h.instead.map(nameOf).join(" or ") : ""}`, s.key + kiosk.id, s.key);
     if (h.kept) add(s.key + "-only", `${s.label} only`, `Half a day off · nothing at ${[h.kept, ...h.instead].map(nameOf).join(" or ")}`, s.key + kiosk.id, s.key);
   });
   const shown = rows.map((r) => r.next);
+  const eventHalves = ["M", "E"].map((s) => ({ key: "v" + s, shift: s, next: s + kiosk.id + ",V" })).filter((x) => !shown.includes(x.next));
   const splits = kiosks
     .filter((k) => k.id !== kiosk.id && k.active)
     .flatMap((k) => ["M", "E"].map((s) => ({ key: s + k.id, shift: s, k, next: splitDay(s, kiosk.id, k.id) })))
@@ -86,10 +92,12 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
               x.shift,
             ),
           )}
-          <div className="section-label" style={{ marginBottom: 2 }}>Not working</div>
         </>
       )}
-      {option("O", "Off", person.offs === null ? "Not paid: they are paid for the days they work" : withOff > person.offs ? `Makes ${halves(withOff)} of ${halves(person.offs)} paid offs: ${halves(withOff - person.offs)} unpaid` : `Makes ${halves(withOff)} of ${halves(person.offs)} paid offs`, "O", "O")}
+      <div className="section-label" style={{ marginBottom: 2 }}>Off, or at an event</div>
+      {option("O", "Off", usesOff(1), "O", "O")}
+      {option("V", "Event", person.offs === null ? "An event day" : `${usesOff(1)} · event pay`, "V", "V")}
+      {!closed && eventHalves.map((x) => option(x.key, `${shiftOf(x.shift).label} here, and an event`, `${shiftHours(kiosk, x.shift)} · half a day off · event pay`, x.next, x.shift))}
       {v && option("clear", "Clear this date", "", "", "blank")}
     </Sheet>
   );
@@ -158,12 +166,13 @@ export function PersonSheet({ p, admin, month, dates, kiosk, kiosks, used, value
   const changes = dates
     .filter(({ d, dow }) => employed(p, d) && d >= from && d <= to && week.includes(dow))
     .filter(({ d }) => !blankOnly || !valueOf(p, d))
-    .map(({ d }) => ({ person: p, d, v: shift === "O" ? "O" : shift === "X" ? "" : half && there ? splitDay(shift, kiosk.id, there) : withShift(valueOf(p, d), shift, kiosk.id, kiosks) }))
+    .map(({ d }) => ({ person: p, d, v: shift === "O" || shift === "V" ? shift : shift === "X" ? "" : half && there ? splitDay(shift, kiosk.id, there) : withShift(valueOf(p, d), shift, kiosk.id, kiosks) }))
     .filter((c) => c.v !== valueOf(p, c.d));
   // what that comes to, so a half day off or an overlap is never a surprise
   const halfDays = changes.filter((c) => dayOff(c.v) === 0.5).length;
   const runIn = changes.map((c) => overlap(c.v, kiosks)).find(Boolean);
   const keeping = half && !there ? changes.filter((c) => dayOff(c.v) === 0).length : 0;
+  const withEvent = half ? changes.filter((c) => isEvent(c.v)).length : 0;
 
   const days = dates.filter(({ d }) => employed(p, d));
   const pickDay = (label, value, set) => (
@@ -214,9 +223,9 @@ export function PersonSheet({ p, admin, month, dates, kiosk, kiosks, used, value
           wrap
           value={shift}
           onChange={setShift}
-          options={[...(kiosk.active ? SHIFTS.map((s) => ({ value: s.key, label: s.label })) : []), { value: "O", label: "Off" }, { value: "X", label: "Clear" }]}
+          options={[...(kiosk.active ? SHIFTS.map((s) => ({ value: s.key, label: s.label })) : []), { value: "O", label: "Off" }, { value: "V", label: "Event" }, { value: "X", label: "Clear" }]}
         />
-        <div className="hint">{shift === "O" ? "A day off" : shift === "X" ? "Empties the dates" : `${kiosk.name}, ${shiftHours(kiosk, shift)}`}</div>
+        <div className="hint">{shift === "O" ? "A day off" : shift === "V" ? "At an event instead of the kiosk: a day off there, and event pay" : shift === "X" ? "Empties the dates" : `${kiosk.name}, ${shiftHours(kiosk, shift)}`}</div>
       </div>
       {half && elsewhere.length > 0 && (
         <Field label={shift === "M" ? "Evening of the same day" : "Morning of the same day"}>
@@ -253,6 +262,7 @@ export function PersonSheet({ p, admin, month, dates, kiosk, kiosks, used, value
           {halfDays > 0 && <span>{plural("half day", halfDays)} off</span>}
           {changes.length - halfDays > 0 && <span>{plural("full day", changes.length - halfDays)}</span>}
           {keeping > 0 && <span>{plural("date", keeping)} keep the other half at another kiosk</span>}
+          {withEvent > 0 && <span>{plural("date", withEvent)} keep their event</span>}
           {runIn && <span className="bad-text bold">⚠ {overlapWords(runIn)}</span>}
         </div>
       )}

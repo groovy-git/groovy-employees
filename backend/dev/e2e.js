@@ -1142,18 +1142,18 @@ run(`SpreadsheetApp.getUi = () => { throw new Error("no UI in tests"); }`);
     ok(a("saveSlip", { id: d.slip.id, event_days: 0, event_rate: 600, day_marks: { 4: "event", 9: "event", 30: "paid" }, items: [{ kind: "earning", category: "Bonus", label: "Diwali", amount: 500 }], notes: "keep me" }), "an edited draft with two event dates");
     const filled = a("fillSlipFromRoster", { id: d.slip.id });
     d = ok(filled, "fill it from the roster");
-    check("the 9th stays an event day, and is said", /Kept as event days: 9th\./.test(filled.message) && d.slip.day_marks["9"] === "event" && d.slip.day_marks["4"] === "event" && d.slip.event_days === 2, [filled.message, d.slip.day_marks]);
-    check("the rest are the roster's 3 offs", days4(d.slip) === "3,0,0,0" && d.slip.day_marks["2"] === "paid" && d.slip.day_marks["30"] === undefined, d.slip);
-    check("base, lines, events and note stay", d.slip.net_salary === 15000 + 500 + 1200 && d.slip.notes === "keep me" && d.items.some((i) => i.label === "Diwali"), d.slip);
+    check("the 9th is off and an event, the 4th an event as well as a full day, and that is said", /Event as well as a full day at the kiosk: 4th\./.test(filled.message) && d.slip.day_marks["9"] === "unpaid+event" && d.slip.day_marks["4"] === "event" && d.slip.event_days === 2, [filled.message, d.slip.day_marks]);
+    check("the roster's 4 days off: 3 paid, the one at the event unpaid", days4(d.slip) === "3,0,1,0" && d.slip.day_marks["2"] === "paid" && d.slip.day_marks["30"] === undefined, d.slip);
+    check("base, lines, events and note stay", d.slip.net_salary === 15000 - 500 + 500 + 1200 && d.slip.notes === "keep me" && d.items.some((i) => i.label === "Diwali"), d.slip);
     check("then it says the same as the roster", d.roster.same, d.roster);
     ok(save(mg, [set(three, 27, "O", F2)]), "another off after the draft");
     d = ok(a("getSlip", { id: d.slip.id }), "the draft");
-    check("the draft shows it differs; it doesn't change by itself", !d.roster.same && d.roster.off === 4 && d.slip.net_salary === 16700, d.roster);
+    check("the draft shows it differs; it doesn't change by itself", !d.roster.same && d.roster.off === 4 && d.roster.event === 2 && d.slip.net_salary === 16200, d.roster);
     d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill again");
-    check("the 4th off is unpaid", days4(d.slip) === "3,0,1,0" && d.slip.net_salary === 16200, d.slip);
+    check("the 4th off is unpaid, and the day at the event", days4(d.slip) === "3,0,2,0" && d.slip.day_marks["27"] === "unpaid" && d.slip.day_marks["9"] === "unpaid+event" && d.slip.net_salary === 15700, d.slip);
     ok(a("setRosterOffs", { month: "2026-09", employee_id: three.id, offs: "4" }), "the owner gives 4 paid offs this month");
     d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill again");
-    check("now all 4 are paid", days4(d.slip) === "4,0,0,0" && d.slip.paid_holidays === 4 && d.slip.net_salary === 16700, d.slip);
+    check("now all 4 are paid, the day at the event still not", days4(d.slip) === "4,0,1,0" && d.slip.paid_holidays === 4 && d.slip.net_salary === 16200, d.slip);
     // an event amount typed over the worked-out one stays
     ok(a("saveSlip", { id: d.slip.id, event_amount: 1000 }), "type over the event pay");
     d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill again");
@@ -1187,6 +1187,151 @@ run(`SpreadsheetApp.getUi = () => { throw new Error("no UI in tests"); }`);
     const before2 = rrun("resetReqCache_(), [rows_('Kiosks').length, rows_('Users').length].join()");
     rrun("resetAllData_()");
     check("a reset clears the roster, keeps kiosks and logins", rrun("resetReqCache_(), rows_('Roster').length") === 0 && rrun("resetReqCache_(), [rows_('Kiosks').length, rows_('Users').length].join()") === before2, before2);
+}
+
+/* ================= an event instead of the kiosk ================= */
+{
+    const ew = createEnv();
+    ew.ctx.setupSheets();
+    const pw = /Password: (\S+)/.exec(ew.alerts.pop())[1];
+    const erun = (code) => vm.runInContext(code, ew.ctx);
+    const A = ew.call("login", { email: "owner@groovy.test", password: pw }).data.token;
+    const a = (action, payload) => ew.call(action, payload, A);
+    ok(a("saveUser", { name: "Meera", email: "m@x.in", password: "secret1", role: "manager" }), "add a manager");
+    const M = ew.call("login", { email: "m@x.in", password: "secret1" }).data.token;
+    const m = (action, payload) => ew.call(action, payload, M);
+    const k1 = ok(a("saveKiosk", { name: "One", open: "08:30", close: "21:30" }), "kiosk").id;
+    const k2 = ok(a("saveKiosk", { name: "Two", open: "11:30", close: "21:30" }), "kiosk").id;
+    const person = (o) => Object.assign({ designation: "Salesperson Kiosk", doj: "2024-01-12", base_salary: 15000, kiosk_id: k1 }, o);
+    const sam = ok(a("saveEmployee", person({ emp_no: 1, name: "Sameer Khan", paid_holidays: "2", day_rate: 800 })), "2 offs, 800 an event day");
+    const norate = ok(a("saveEmployee", person({ emp_no: 2, name: "No Rate", paid_holidays: "1" })), "nobody said what an event pays");
+    const ev = ok(a("saveEmployee", person({ emp_no: 3, name: "Event Person", designation: "Salesperson Event", base_salary: 0, pay_type: "event", day_rate: 900 })), "paid per event day");
+    const F = "F" + k1, M1 = "M" + k1, E1 = "E" + k1;
+    const has = (d, s) => d.text.split("\n").indexOf(s) >= 0;
+    const days4 = (s) => [s.paid_off, s.paid_half, s.unpaid_off, s.unpaid_half].join();
+    const read = (month, who, token) => ew.call("getRoster", { month, ev: 1 }, token || A).data.people.find((x) => x.id === who.id);
+    const fill = (who, month, special, by) => {
+        const p = read(month, who);
+        const changes = [];
+        for (let day = p.from; day <= p.to; day++) {
+            const v = special[day] === undefined ? F : special[day];
+            if ((p.days[day] || "") !== v) changes.push({ employee_id: who.id, day, v, was: p.days[day] || "" });
+        }
+        return changes.length ? ok((by || a)("saveRoster", { month, changes, ev: 1 }), "fill " + month) : null;
+    };
+    const slipOf = (who, month) => ok(a("saveSlip", { employee_id: who.id, month }), "slip " + month);
+
+    // ---- the owner's example, from the roster and by hand: offs on the 12th and 19th, an event on the 5th ----
+    fill(sam, "2026-09", { 5: "V", 12: "O", 19: "O" }, m);
+    let d = slipOf(sam, "2026-09");
+    check("event instead of the kiosk, no off left: a day's salary less, the event more", days4(d.slip) === "2,0,1,0" && d.slip.event_days === 1 && d.slip.net_salary === 15300, d.slip);
+    check("the offs are the paid ones, the event day the unpaid one", JSON.stringify(d.slip.day_marks) === JSON.stringify({ 5: "unpaid+event", 12: "paid", 19: "paid" }), d.slip.day_marks);
+    check("the slip prints the date under both", has(d, "Days off       : 3 (2 paid holidays, 1 unpaid)") && has(d, "Paid off       : 12th, 19th") && has(d, "Unpaid off     : 5th") && has(d, "Event days     : 5th") && has(d, "Worked days    : 27") && has(d, "Paid days      : 29 (30 - 1 unpaid)") && /Event pay \(1 day × ₹800\) +₹800/.test(d.text) && /Unpaid leave \(1 day\) +₹500/.test(d.text) && /NET SALARY +₹15,300/.test(d.text), d.text);
+    check("it says the same as the roster", d.roster.same && d.roster.off === 2 && d.roster.event === 1, d.roster);
+    fill(sam, "2026-08", { 5: "V" });
+    d = slipOf(sam, "2026-08");
+    check("with an off left it is a paid one: nothing deducted, the other off paid extra", days4(d.slip) === "1,0,0,0" && d.slip.net_salary === 15000 + 500 + 800 && d.slip.day_marks["5"] === "paid+event", d.slip);
+    fill(sam, "2026-07", { 5: "V", 6: "V", 7: "V" });
+    d = slipOf(sam, "2026-07");
+    check("three days at an event, 2 paid offs", days4(d.slip) === "2,0,1,0" && d.slip.net_salary === 15000 - 500 + 2400, d.slip);
+    // half the day at the kiosk
+    fill(sam, "2026-06", { 5: M1 + ",V", 12: "O", 19: "O" });
+    d = slipOf(sam, "2026-06");
+    check("half at the kiosk and an event, no off left: half a day less, the whole event rate", days4(d.slip) === "2,0,0,1" && d.slip.event_days === 1 && d.slip.net_salary === 15000 - 250 + 800 && d.slip.day_marks["5"] === "unpaid_half+event" && has(d, "Unpaid ½ off   : 5th") && has(d, "Event days     : 5th"), d.text);
+    fill(sam, "2026-05", { 5: E1 + ",V", 12: "O" });
+    d = slipOf(sam, "2026-05");
+    check("…with an off left: half of it is used, the other half paid extra", days4(d.slip) === "1,1,0,0" && d.slip.net_salary === 15000 + 250 + 800, d.slip);
+    fill(sam, "2026-04", {});
+    d = slipOf(sam, "2026-04");
+    check("nobody away: as before", d.slip.event_days === 0 && d.slip.net_salary === 16000, d.slip);
+    // by hand, on the slip's calendar
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: { 5: "unpaid+event", 12: "paid", 19: "paid" } }), "by hand");
+    check("marked by hand it is the same", d.slip.net_salary === 15300 && d.slip.event_days === 1 && days4(d.slip) === "2,0,1,0", d.slip);
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: { 5: "paid+event", 12: "paid", 19: "unpaid" } }), "another one unpaid");
+    check("which off is unpaid never changes the pay", d.slip.net_salary === 15300, d.slip);
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: { 5: "event", 12: "paid", 19: "paid" } }), "as well as the kiosk");
+    check("an event as well as a full day takes no off, as always", d.slip.net_salary === 15800 && days4(d.slip) === "2,0,0,0", d.slip);
+    refused(a("saveSlip", { id: d.slip.id, day_marks: { 5: "unpaid+event", 12: "paid" } }), "the rules are the same: paid ones first", /Use the paid holidays first/);
+    refused(a("saveSlip", { id: d.slip.id, day_marks: { 5: "paid+event", 12: "paid", 19: "paid" } }), "and no more paid than there are", /can't be more than/);
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: { 5: "paid+event", 12: "paid", 19: "event+paid", 20: "paid+lunch", 21: "+event" } }), "odd marks");
+    check("a mark that makes no sense is dropped", JSON.stringify(Object.keys(d.slip.day_marks)) === '["5","12"]', d.slip.day_marks);
+
+    // ---- filling a draft ----
+    fill(sam, "2026-03", { 5: "O", 12: "O", 19: "O" });
+    d = slipOf(sam, "2026-03");
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: { 5: "event", 12: "paid", 19: "paid" } }), "the 5th marked as an event only");
+    check("(before: the day at the kiosk counted as worked)", d.slip.net_salary === 15800, d.slip);
+    d = ok(a("fillSlipFromRoster", { id: d.slip.id }), "fill");
+    check("an off on the roster that the slip has as an event is both — it used to pay a day too much", d.slip.net_salary === 15300 && d.slip.day_marks["5"] === "unpaid+event", d.slip);
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: { 5: "paid+event", 12: "unpaid", 19: "paid" } }), "the owner makes the 12th the unpaid one");
+    check("choosing another unpaid one still says the same as the roster", d.roster.same && d.slip.net_salary === 15300, d.roster);
+    const mar = d.slip.id;
+    let f = a("fillSlipFromRoster", { id: mar });
+    check("filling again goes back to the usual order", f.data.slip.day_marks["5"] === "unpaid+event" && f.data.slip.day_marks["12"] === "paid", f.data.slip.day_marks);
+    // typed event days against dates
+    fill(sam, "2026-02", { 5: "V", 12: "O" });
+    d = slipOf(sam, "2026-02");
+    d = ok(a("saveSlip", { id: d.slip.id, day_marks: {}, paid_off: 2, paid_half: 0, unpaid_off: 0, unpaid_half: 0, event_days: 3, event_amount: 5000 }), "typed: 3 event days for 5,000");
+    f = a("fillSlipFromRoster", { id: d.slip.id });
+    check("typed event days give way to the dates, which is said; the amount is worked out again", f.data.slip.event_days === 1 && /Event days are now 1, counted from the dates \(it was 3\)/.test(f.message) && f.data.items.find((i) => i.category === "Event pay").amount === 800, [f.message, f.data.items]);
+    d = ok(a("saveSlip", { id: d.slip.id, event_amount: 1000 }), "type over the one event's pay");
+    f = a("fillSlipFromRoster", { id: d.slip.id });
+    check("the same number of event days: an amount typed over stays", f.data.items.find((i) => i.category === "Event pay").amount === 1000, f.data.items);
+    // a roster with no events leaves typed event days alone
+    fill(sam, "2026-01", { 12: "O" });
+    d = slipOf(sam, "2026-01");
+    d = ok(a("saveSlip", { id: d.slip.id, event_days: 2 }), "2 event days typed");
+    f = a("fillSlipFromRoster", { id: d.slip.id });
+    check("no events on the roster: typed event days stay", f.data.slip.event_days === 2 && f.data.slip.net_salary === 15000 + 500 + 1600, f.data.slip);
+
+    // ---- nobody has said what an event day pays ----
+    fill(norate, "2026-09", { 5: "V", 12: "O" });
+    ok(a("prepareMonth", { month: "2026-09" }), "Prepare drafts isn't stopped by one missing rate");
+    const rows = ok(a("listMonth", { month: "2026-09" }), "September").rows;
+    let nr = ok(a("getSlip", { id: rows.find((x) => x.employee.id === norate.id).slip.id }), "the one without a rate");
+    check("drafted with the event at nothing", nr.slip.event_days === 1 && nr.slip.net_salary === 14500 && nr.items.find((i) => i.category === "Event pay").amount === 0, nr.slip);
+    refused(a("finalizeSlip", { id: nr.slip.id }), "it can't be finalized without a rate", /Enter the rate for an event day: this slip has 1 event day/);
+    refused(a("saveSlip", { id: nr.slip.id, notes: "x" }), "nor saved as if it were right", /Enter the rate/);
+    nr = ok(a("saveSlip", { id: nr.slip.id, event_rate: 700 }), "with a rate");
+    check("with the rate it is right", nr.slip.net_salary === 15200, nr.slip);
+    ok(a("finalizeSlip", { id: nr.slip.id }), "and can be finalized");
+    fill(norate, "2026-08", { 5: "V" });
+    nr = slipOf(norate, "2026-08");
+    check("one slip by itself too", nr.slip.event_days === 1 && nr.items.find((i) => i.category === "Event pay").amount === 0);
+    f = a("fillSlipFromRoster", { id: nr.slip.id });
+    check("filling says to enter it", /Enter the rate for an event day/.test(f.message) && f.success, f.message);
+    nr = ok(a("saveSlip", { id: nr.slip.id, event_amount: 900 }), "or with the amount typed");
+    ok(a("finalizeSlip", { id: nr.slip.id }), "an amount will do");
+
+    // ---- final slips, joiners and leavers, per event day ----
+    const sepId = rows.find((x) => x.employee.id === sam.id).slip.id;
+    ok(a("finalizeSlip", { id: sepId }), "finalize");
+    fill(sam, "2026-09", { 5: F, 12: "O", 19: "O" });
+    d = ok(a("getSlip", { id: sepId }), "the final slip");
+    check("a final slip never moves", d.slip.net_salary === 15300 && has(d, "Event days     : 5th") && d.roster === null, d.slip);
+    const joiner = ok(a("saveEmployee", person({ emp_no: 5, name: "New Joiner", doj: "2026-09-10", paid_holidays: "1", day_rate: 800 })), "joined on the 10th");
+    fill(joiner, "2026-09", { 12: "V", 20: "V" });
+    d = slipOf(joiner, "2026-09");
+    check("a joiner", days4(d.slip) === "1,0,1,0" && d.slip.event_days === 2 && d.slip.month_days === 21 && d.slip.net_salary === 15000 - 500 + 1600, d.slip);
+    refused(a("saveRoster", { month: "2026-09", changes: [{ employee_id: joiner.id, day: 5, v: "V", was: "" }], ev: 1 }), "no event before they joined", /not employed/);
+    fill(ev, "2026-09", { 5: "V" });
+    d = ok(a("saveSlip", { employee_id: ev.id, month: "2026-09", event_days: 2, day_marks: { 5: "unpaid+event", 6: "event", 7: "unpaid" } }), "paid per event day");
+    check("per event day: their events, and never an off", d.slip.event_days === 2 && d.slip.days_off === 0 && JSON.stringify(d.slip.day_marks) === '{"5":"event","6":"event"}' && d.slip.net_salary === 1800, d.slip);
+
+    // ---- the roster itself ----
+    const set = (day, v, was, extra) => a("saveRoster", Object.assign({ month: "2026-12", changes: [{ employee_id: sam.id, day, v, was: was || "" }] }, extra || { ev: 1 }));
+    ["V,V", "F" + k1 + ",V", "O,V", "V," + M1, "V1", M1 + ",E" + k2 + ",V", "v"].forEach((v) => refused(set(1, v), "not a shift: " + v, /not a shift/));
+    ok(set(1, "V"), "an event"); ok(set(2, M1 + ",V"), "a morning and an event"); ok(set(3, "O"), "an off");
+    check("stored and read back", JSON.stringify(read("2026-12", sam).days) === JSON.stringify({ 1: "V", 2: M1 + ",V", 3: "O" }), read("2026-12", sam).days);
+    const oldApp = ew.call("getRoster", { month: "2026-12" }, A).data.people.find((x) => x.id === sam.id).days;
+    check("an app from before this is sent what it can read", JSON.stringify(oldApp) === JSON.stringify({ 1: "O", 2: M1, 3: "O" }), oldApp);
+    const clash = set(1, F, "O", {});
+    check("and can't overwrite an event it can't see", clash.code === "CONFLICT" && read("2026-12", sam).days["1"] === "V", clash);
+    check("but can still change other dates", set(4, F, "", {}).success && read("2026-12", sam).days["4"] === F);
+    ok(m("saveRoster", { month: "2026-12", changes: [{ employee_id: sam.id, day: 5, v: "V", was: "" }], ev: 1 }), "a manager marks an event");
+    check("a manager sees the event and nothing about its pay", read("2026-12", sam, M).days["5"] === "V" && !/800|day_rate|event_rate|salary/.test(JSON.stringify(ew.call("getRoster", { month: "2026-12", ev: 1 }, M))));
+    ok(a("toggleKiosk", { id: k1 }), "close the kiosk");
+    ok(set(6, "V"), "an event needs no kiosk"); refused(set(7, M1 + ",V"), "half a day at a closed one does", /closed/);
 }
 
 /* ================= several reads in one request, and saved replies ================= */

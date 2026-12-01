@@ -6,10 +6,13 @@
  *   "M1"     the morning at kiosk 1, "E2" the evening at kiosk 2
  *   "M1,E2"  both, at different kiosks — a full day's work
  *   "O"      off
+ *   "V"      at an event instead of the kiosk; "M1,V" and "E1,V" half the day at the kiosk, and an event
  * A date that isn't there hasn't been filled in.
  *
- * What it means for pay: an off is a day off, and a half shift on its own is half a day off. Everything
- * else is a day worked, whatever the kiosk's hours. The salary slip takes its days off from here.
+ * What it means for pay: an off is a day off, and a half shift on its own is half a day off. An event
+ * instead of the kiosk is a day off there (half a day off with a half shift) and an event day. Everything
+ * else is a day worked, whatever the kiosk's hours. The salary slip takes its days off and its event days
+ * from here.
  *
  * Managers read and write the roster, so nothing in this file that they can call returns pay, phone
  * numbers, addresses or dates of birth.
@@ -17,12 +20,14 @@
 
 /* ---------- one date (pure: no sheet) ---------- */
 
-/** "M1,E2" → { off: false, parts: [{ shift: "M", kiosk: 1 }, …] }; null when it isn't a roster date. */
+/** "M1,E2" → { off: false, event: false, parts: [{ shift: "M", kiosk: 1 }, …] }; null when it isn't a roster date. */
 function parseDay_(v) {
     const s = str_(v);
-    if (s === "O") return { off: true, parts: [] };
+    if (s === "O") return { off: true, event: false, parts: [] };
     const parts = [];
     const tokens = s.split(",");
+    const event = tokens[tokens.length - 1] === "V";
+    if (event) tokens.pop();
     for (let i = 0; i < tokens.length; i++) {
         const m = /^([FME])([1-9]\d*)$/.exec(tokens[i]);
         if (!m) return null;
@@ -30,7 +35,8 @@ function parseDay_(v) {
     }
     if (parts.length > 2) return null;
     if (parts.length === 2 && (parts[0].shift === "F" || parts[1].shift === "F" || parts[0].shift === parts[1].shift)) return null;
-    return { off: false, parts };
+    if (event && (parts.length > 1 || (parts.length && parts[0].shift === "F"))) return null; // a full day leaves no room for one
+    return { off: false, event, parts };
 }
 
 /**
@@ -47,49 +53,59 @@ function cleanDay_(v) {
         const e = d.parts.filter((x) => x.shift === "E")[0];
         return m.kiosk === e.kiosk ? "F" + m.kiosk : "M" + m.kiosk + ",E" + e.kiosk;
     }
-    return d.parts[0].shift + d.parts[0].kiosk;
+    if (!d.parts.length) return "V";
+    return d.parts[0].shift + d.parts[0].kiosk + (d.event ? ",V" : "");
 }
 
-// how much of a day off this is: 1, 0.5 (one half shift on its own) or 0
+// how much of a day off at the kiosk this is: 1, 0.5 (one half shift, with or without an event) or 0
 function dayOff_(v) {
     const d = parseDay_(v);
     if (!d) return 0;
-    if (d.off) return 1;
+    if (d.off || (d.event && !d.parts.length)) return 1;
     return d.parts.length === 1 && d.parts[0].shift !== "F" ? 0.5 : 0;
 }
 
 /**
  * A month's roster as a salary slip's marks.
  *
- * `span` is the days they were employed, `holidays` how many paid offs they have. The whole offs use the
- * paid ones first, in date order, then the half shifts use what is left; the rest are unpaid — which is
- * always what checkOff_ asks for. Dates in `skip` count as worked.
+ * `span` is the days they were employed, `holidays` how many paid offs they have. The paid ones go to the
+ * offs first, in date order, then to the days at an event, then to the half shifts; the rest are unpaid —
+ * which is always what checkOff_ asks for, and comes to the same money in any order. `events` are the
+ * dates the slip itself has as event days: one the roster has as off is both, one it has as a full day is
+ * an event as well as that.
  *
- * { marks, off: whole days, half: half days, blank: dates not filled in }
+ * { marks, off: whole days off without an event, half: half days without one, event: event days,
+ *   onTop: the event dates on a full day, blank: dates not filled in }
  */
-function rosterMarks_(days, span, holidays, skip) {
-    const out = { marks: {}, off: 0, half: 0, blank: 0 };
-    const whole = [];
-    const half = [];
+function rosterMarks_(days, span, holidays, events) {
+    const out = { marks: {}, off: 0, half: 0, event: 0, onTop: [], blank: 0 };
+    const list = [];
     for (let d = span.from; d <= span.to; d++) {
         const v = days ? days[String(d)] : "";
-        if (!parseDay_(v)) out.blank++;
-        else if (!(skip && skip[String(d)])) {
-            const off = dayOff_(v);
-            if (off === 1) whole.push(d);
-            else if (off) half.push(d);
+        const day = parseDay_(v);
+        if (!day) out.blank++;
+        const off = dayOff_(v);
+        const event = !!((day && day.event) || (events && events[String(d)]));
+        if (event) out.event++;
+        if (off) list.push({ d, off, event });
+        else if (event) {
+            out.marks[String(d)] = "event";
+            out.onTop.push(d);
         }
     }
     let left = num_(holidays);
-    const mark = (d, off, kind) => {
-        const paid = left >= off;
-        if (paid) left = r2_(left - off);
-        out.marks[String(d)] = (paid ? "paid" : "unpaid") + kind;
-    };
-    whole.forEach((d) => mark(d, 1, ""));
-    half.forEach((d) => mark(d, 0.5, "_half"));
-    out.off = whole.length;
-    out.half = half.length;
+    const pay = (off, event) =>
+        list.filter((x) => x.off === off && x.event === event).forEach((x) => {
+            const paid = left >= off;
+            if (paid) left = r2_(left - off);
+            out.marks[String(x.d)] = (paid ? "paid" : "unpaid") + (off === 1 ? "" : "_half") + (event ? "+event" : "");
+        });
+    pay(1, false);
+    pay(1, true);
+    pay(0.5, false);
+    pay(0.5, true);
+    out.off = list.filter((x) => x.off === 1 && !x.event).length;
+    out.half = list.filter((x) => x.off < 1 && !x.event).length;
     return out;
 }
 
@@ -119,8 +135,11 @@ function daysInSpan_(days, span) {
 /**
  * A month of the roster: the kiosks, and everyone who is on it — a kiosk on their profile, or shifts
  * already there. Only what the roster needs; see the note at the top about pay.
+ *
+ * `ev`: the app knows about events. One from before them can't read "V", so it is sent what the date is
+ * at the kiosk: off, or the half shift. If it changes that date, the save is refused as a conflict.
  */
-function rosterData_(month) {
+function rosterData_(month, ev) {
     const rows = {};
     rows_("Roster").forEach((r) => {
         if (r.month === month) rows[r.employee_id] = r;
@@ -133,6 +152,7 @@ function rosterData_(month) {
             const span = employedSpan_(e, month);
             const days = daysInSpan_(row ? row.days : null, span);
             Object.keys(days).forEach((d) => parseDay_(days[d]).parts.forEach((x) => (used[x.kiosk] = true)));
+            if (!ev) Object.keys(days).forEach((d) => (days[d] = days[d] === "V" ? "O" : days[d].replace(/,V$/, "")));
             if (e.kiosk_id) used[e.kiosk_id] = true;
             const monthly = payTypeOf_(e) !== "event";
             return {
@@ -163,7 +183,7 @@ function rosterMonth_(p) {
 }
 
 function apiGetRoster_(p, ctx) {
-    return { data: rosterData_(rosterMonth_(p)) };
+    return { data: rosterData_(rosterMonth_(p), p.ev) };
 }
 
 /* ---------- writing ---------- */
@@ -225,7 +245,7 @@ function apiSaveRoster_(p, ctx) {
         writeRoster_(month, Object.keys(days).map((id) => ({ employee_id: Number(id), days: days[id] })), rows, ctx);
         const names = Object.keys(days).map((id) => emps[id].name);
         log_(ctx, "UPDATE", "Roster", month, monthLabel_(month) + " — " + changes.length + (changes.length === 1 ? " date: " : " dates: ") + names.join(", ").slice(0, 200));
-        return { message: "Roster saved", data: rosterData_(month) };
+        return { message: "Roster saved", data: rosterData_(month, p.ev) };
     });
 }
 
@@ -264,17 +284,17 @@ function apiSetRosterOffs_(p, ctx) {
         if (row) rows[e.id] = row;
         writeRoster_(month, [{ employee_id: e.id, offs }], rows, ctx);
         log_(ctx, "UPDATE", "Roster", month, e.name + " — " + monthLabel_(month) + " — " + (offs === "" ? "usual paid offs" : offs + " paid offs"));
-        return { message: "Offs saved", data: rosterData_(month) };
+        return { message: "Offs saved", data: rosterData_(month, p.ev) };
     });
 }
 
 /* ---------- the salary slip's days off ---------- */
 
 /**
- * What someone's roster makes of their slip: { marks, off, half, blank, holidays }. null when there is
+ * What someone's roster makes of their slip: what rosterMarks_ gives, and `holidays`. null when there is
  * nothing to go by — no dates filled in, or paid per event day.
  */
-function rosterForSlip_(e, month, skip) {
+function rosterForSlip_(e, month, events) {
     if (!e || payTypeOf_(e) === "event") return null;
     const row = rosterRow_(e.id, month);
     if (!row) return null;
@@ -282,15 +302,15 @@ function rosterForSlip_(e, month, skip) {
     const days = daysInSpan_(row.days, span);
     if (!Object.keys(days).length) return null;
     const holidays = monthOffs_(e, month);
-    return Object.assign({ holidays }, rosterMarks_(days, span, holidays, skip));
+    return Object.assign({ holidays }, rosterMarks_(days, span, holidays, events));
 }
 
-// the slip's days off become the roster's; `keep` are its event dates
-function putRosterOnSlip_(s, r, keep) {
-    const marks = Object.assign({}, r.marks, keep || {});
+// the slip's days off become the roster's, and its event days are counted from the dates when there are any
+function putRosterOnSlip_(s, r) {
     const c = countsFromMarks_(r.marks);
     s.paid_holidays = r.holidays;
-    s.day_marks = Object.keys(marks).length ? marks : null;
+    s.day_marks = Object.keys(r.marks).length ? r.marks : null;
+    if (c.event) s.event_days = c.event;
     OFF_KEYS_.forEach((k) => (s[k] = c[k]));
     s.unpaid_days = r2_(c.unpaid_off + c.unpaid_half / 2);
     s.days_off = r2_(c.paid_off + c.paid_half / 2 + s.unpaid_days);
@@ -305,11 +325,12 @@ function startFromRoster_(s, e) {
     if (r && !r.blank) putRosterOnSlip_(s, r);
 }
 
-// the dates a slip has marked as event days
+// the dates a slip has marked as event days, whatever they are at the kiosk
 function eventMarks_(s) {
     const out = {};
     Object.keys(s.day_marks || {}).forEach((d) => {
-        if (s.day_marks[d] === "event") out[d] = "event";
+        const parts = markParts_(s.day_marks[d]);
+        if (parts && parts.event) out[d] = "event";
     });
     return out;
 }
@@ -317,23 +338,20 @@ function eventMarks_(s) {
 /** For the slip's screen: what the roster says, and whether the draft already says the same. */
 function rosterOnSlip_(s, e) {
     if (s.status !== "draft" || payTypeOf_(s) === "event") return null;
-    const events = eventMarks_(s);
-    const r = rosterForSlip_(e, s.month, events);
+    const r = rosterForSlip_(e, s.month, eventMarks_(s));
     if (!r) return null;
-    const offMarks = {};
-    Object.keys(s.day_marks || {}).forEach((d) => {
-        if (s.day_marks[d] !== "event") offMarks[d] = s.day_marks[d];
-    });
-    const key = (m) => Object.keys(m).sort().map((d) => d + m[d]).join();
+    // the same days: whole or half, at an event or not. Which of them are the paid ones is the admin's choice
+    // on the slip, and makes no difference to the money — only how many are.
+    const key = (m) => Object.keys(m || {}).sort().map((d) => d + String(m[d]).replace(/^(un)?paid/, "off")).join();
     const now = offCounts_(s);
     const want = countsFromMarks_(r.marks);
     return {
-        off: r.off, half: r.half, blank: r.blank, holidays: r.holidays,
-        same: key(offMarks) === key(r.marks) && num_(s.paid_holidays) === r.holidays && OFF_KEYS_.every((k) => now[k] === want[k]),
+        off: r.off, half: r.half, event: r.event, blank: r.blank, holidays: r.holidays,
+        same: key(s.day_marks) === key(r.marks) && num_(s.paid_holidays) === r.holidays && OFF_KEYS_.every((k) => now[k] === want[k]) && (!want.event || s.event_days === want.event),
     };
 }
 
-/** Draft slip: the days off become the roster's. Base, lines, event days and the note stay. */
+/** Draft slip: the days off and event days become the roster's. Base, lines and the note stay. */
 function apiFillSlipFromRoster_(p, ctx) {
     return withLock_(() => {
         const s = findBy_("Salary_Slips", "id", Number(p.id));
@@ -345,14 +363,15 @@ function apiFillSlipFromRoster_(p, ctx) {
         const events = cleanMarks_(eventMarks_(s), s.month, payTypeOf_(s), slipSpan_(s));
         const r = payTypeOf_(s) === "event" ? null : rosterForSlip_(e, s.month, events);
         if (!r) fail_(e.name + " has no roster for " + monthLabel_(s.month));
-        // an event date that the roster has as an off or a half shift stays an event day
-        const row = rosterRow_(e.id, s.month);
-        const clash = Object.keys(events).filter((d) => dayOff_(row.days[d]) > 0).map(Number).sort((a, b) => a - b);
         const ev = itemsOf_(s.id).find((i) => i.auto && i.category === EVENT_CATEGORY_);
-        putRosterOnSlip_(s, r, events);
+        const had = s.event_days || 0;
+        putRosterOnSlip_(s, r);
+        // an amount typed over the worked-out one is for the event days there were: with another number of
+        // them it is worked out again
+        const typed = ev && s.event_days === had ? ev.amount : noRate_(s) ? 0 : "";
         const c = computeSlip_(
             s.base_salary, s.salary_days, s.paid_holidays, offCounts_(s),
-            itemsOf_(s.id).filter((i) => !i.auto), { event_amount: ev ? ev.amount : "" },
+            itemsOf_(s.id).filter((i) => !i.auto), { event_amount: typed },
             { type: payTypeOf_(s), days: s.event_days, rate: s.event_rate },
         );
         applyFigures_(s, c);
@@ -361,9 +380,10 @@ function apiFillSlipFromRoster_(p, ctx) {
         updateRows_("Salary_Slips", [s]);
         writeItems_(s.id, c.items);
         log_(ctx, "UPDATE", "Salary_Slips", s.id, s.employee_name + " — " + monthLabel_(s.month) + " — days off from the roster — net " + s.net_salary);
-        return {
-            message: "Days off taken from the roster." + (clash.length ? " Kept as event days: " + clash.map(ordinal_).join(", ") + "." : ""),
-            data: slipDetail_(s),
-        };
+        const notes = [];
+        if (r.onTop.length) notes.push("Event as well as a full day at the kiosk: " + r.onTop.map(ordinal_).join(", ") + ".");
+        if (had && had !== s.event_days) notes.push("Event days are now " + s.event_days + ", counted from the dates (it was " + had + ").");
+        if (noRate_(s)) notes.push("Enter the rate for an event day.");
+        return { message: ["Days off taken from the roster."].concat(notes).join(" "), data: slipDetail_(s) };
     });
 }

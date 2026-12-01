@@ -62,7 +62,7 @@ export default function RosterPerson({ p, people, names, unsaved, dates, month, 
             </div>
           )}
           <div className="muted">
-            {[...(home ? (home.active ? [] : [`${home.name} is closed`]) : ["No kiosk on their profile"]), ...sum.kiosks.map((k) => `${k.name} ${plural("day", k.days).replace(String(k.days), halves(k.days))}`), sum.blank ? `${plural("date", sum.blank)} not filled in` : "every date filled in"].join(" · ")}
+            {[...(home ? (home.active ? [] : [`${home.name} is closed`]) : ["No kiosk on their profile"]), ...sum.kiosks.map((k) => `${k.name} ${plural("day", k.days).replace(String(k.days), halves(k.days))}`), ...(sum.events ? [plural("event", sum.events)] : []), sum.blank ? `${plural("date", sum.blank)} not filled in` : "every date filled in"].join(" · ")}
           </div>
         </div>
       </div>
@@ -104,6 +104,9 @@ export default function RosterPerson({ p, people, names, unsaved, dates, month, 
         <span>
           <span className="sw rc-O" /> Off
         </span>
+        <span>
+          <span className="sw rc-V" /> Event
+        </span>
         {sum.kiosks
           .filter((k) => k.id !== p.kiosk_id)
           .map((k) => (
@@ -142,10 +145,11 @@ function DayBox({ p, d, sunday, today, v, edit, over, employed, kiosks, codes, o
   const day = parseDay(v);
   const split = !!day && day.parts.length === 2;
   const both = overlap(v, kiosks);
-  const label = !day ? "" : day.off ? "Off" : split ? "M+E" : shiftOf(day.parts[0].shift).short;
-  const tone = !day ? "blank" : day.off ? "O" : split ? "F" : day.parts[0].shift;
+  const event = !!day && day.event && !day.parts.length;
+  const label = !day ? "" : day.off ? "Off" : event ? "Event" : split ? "M+E" : shiftOf(day.parts[0].shift).short;
+  const tone = !day ? "blank" : day.off ? "O" : event ? "V" : split ? "F" : day.parts[0].shift;
   // the kiosks that aren't their own; for a split day with neither their own, both
-  const away = day ? day.parts.filter((x) => x.kiosk !== p.kiosk_id).map((x) => codes[x.kiosk] || "?") : [];
+  const away = day ? day.parts.filter((x) => x.kiosk !== p.kiosk_id).map((x) => codes[x.kiosk] || "?").concat(day.event && day.parts.length ? ["+Ev"] : []) : [];
   return (
     <button
       type="button"
@@ -158,7 +162,7 @@ function DayBox({ p, d, sunday, today, v, edit, over, employed, kiosks, codes, o
       {(away.length > 0 || both) && (
         <small className={both ? "bad-text" : ""}>
           {both ? "⚠" : ""}
-          {away.join("/")}
+          {away.join("/").replace("/+Ev", "+Ev")}
         </small>
       )}
       {over && !away.length && <small>unpaid</small>}

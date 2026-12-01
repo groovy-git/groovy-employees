@@ -1,6 +1,5 @@
 import { monthLabel } from "./format";
-import { SHIFTS, dayAt, dayOff, monthDates, parseDay, shiftHours, shiftOf, shortNames } from "./roster";
-import { ordinal } from "./slip";
+import { SHIFTS, dayAt, monthDates, offDates, parseDay, shiftHours, shiftOf, shortNames } from "./roster";
 
 /**
  * The roster as a picture of a table, for WhatsApp: a text message there can't hold one. Drawn on a
@@ -33,7 +32,9 @@ function kioskCell(v, p, d, kiosk, kiosks) {
   if (at.blank) return { kind: "blank" };
   if (at.off) return { kind: "O", text: "Off" };
   const name = (id) => (kiosks.find((k) => k.id === id) || { name: "another kiosk" }).name;
-  if (!at.here) return { kind: "away", text: at.away.map((x) => name(x.kiosk)).join(", "), small: true };
+  if (!at.here && !at.away.length) return { kind: "V", text: "Event" };
+  if (!at.here) return { kind: "away", text: at.away.map((x) => name(x.kiosk)).join(", ") + (at.event ? ", event" : ""), small: true };
+  if (at.event) return { kind: at.here, text: shiftOf(at.here).label, sub: "and an event" };
   const rest = at.away[0];
   return { kind: at.here, text: shiftOf(at.here).label, sub: rest ? `${shiftOf(rest.shift).label}: ${name(rest.kiosk)}` : "" };
 }
@@ -51,18 +52,28 @@ export function kioskPicture({ kiosk, kiosks, month, people, valueOf }) {
 
 export function personPicture({ person, kiosks, month, valueOf }) {
   const dates = monthDates(month).filter(({ d }) => d >= person.from && d <= person.to);
-  const offs = dates.filter(({ d }) => dayOff(valueOf(person, d)) === 1).map(({ d }) => ordinal(d));
+  const { offs, events } = offDates(person, dates, valueOf);
   const kioskOf = (id) => kiosks.find((k) => k.id === id);
   return {
     title: person.name,
-    legend: [{ text: offs.length ? `Off: ${offs.join(", ")}` : "No offs" }],
+    legend: [{ text: [offs.length ? `Off: ${offs.join(", ")}` : "No offs", events.length ? `Event: ${events.join(", ")}` : ""].filter(Boolean).join("     ") }],
     cols: [{ label: "Shift", width: 0.8 }, { label: "Time", width: 1.25 }, { label: "Kiosk", width: 1 }],
     rows: dates.map(({ d, wd, dow }) => {
       const day = parseDay(valueOf(person, d));
       const row = { d, wd, sunday: dow === 0 };
       if (!day) return { ...row, cells: [{ kind: "blank" }, { kind: "blank" }, { kind: "blank" }] };
       if (day.off) return { ...row, cells: [{ kind: "O", text: "Off", span: 3 }] };
+      if (day.event && !day.parts.length) return { ...row, cells: [{ kind: "V", text: "Event", span: 3 }] };
       const [a, b] = day.parts;
+      if (day.event)
+        return {
+          ...row,
+          cells: [
+            { kind: a.shift, text: shiftOf(a.shift).label, sub: "Event", even: true },
+            { kind: "plain", text: shiftHours(kioskOf(a.kiosk), a.shift) },
+            { kind: "plain", text: (kioskOf(a.kiosk) || { name: "" }).name, sub: "Event", even: true },
+          ],
+        };
       const two = (f) => ({ text: f(a), sub: b ? f(b) : "" });
       return {
         ...row,
@@ -111,6 +122,7 @@ function paint(ctx, kind, x, y, w, h) {
   };
   if (kind === "F") box(C.goldSoft, C.goldLine);
   else if (kind === "O") box(C.okSoft, "#b9dcbb");
+  else if (kind === "V") box(C.cream, C.brown);
   else if (kind === "away") box(C.grey, C.line);
   else if (kind === "M" || kind === "E") {
     const g = ctx.createLinearGradient(0, y, 0, y + h);
@@ -123,7 +135,7 @@ function paint(ctx, kind, x, y, w, h) {
   } else if (kind === "out") box("#f7f3ee");
 }
 
-const INK = { F: "#4e3319", M: "#4e3319", E: "#4e3319", O: C.ok, away: C.muted, plain: C.charcoal };
+const INK = { V: "#4e3319", F: "#4e3319", M: "#4e3319", E: "#4e3319", O: C.ok, away: C.muted, plain: C.charcoal };
 
 /** The picture as a canvas. `foot` is a line at the bottom: the company, and when it was last saved. */
 export function drawRoster(pic, foot) {

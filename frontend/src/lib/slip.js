@@ -76,17 +76,127 @@ export const MARKS = [
   { key: "unpaid_half", count: "unpaidHalf", label: "Unpaid half day", list: "Unpaid ½ off", short: "½U", tone: "unpaid half" },
   { key: "event", count: "event", label: "Event day", list: "Event days", short: "E", tone: "event" },
 ];
-export const markOf = (key) => MARKS.find((m) => m.key === key);
+const markOf = (key) => MARKS.find((m) => m.key === key);
+export const OFF_MARK_KEYS = ["paid", "paid_half", "unpaid", "unpaid_half"];
+
+/**
+ * A date can be a day off and an event: "unpaid+event" is a day away from the kiosk, at an event. "event"
+ * alone is an event as well as a full day. { off, paid, half, event, tone }, or null for no mark.
+ */
+export function markParts(mark) {
+  const [a, b, c] = String(mark || "").split("+");
+  if (c !== undefined) return null;
+  if (a === "event" && b === undefined) return { off: "", paid: false, half: false, event: true, tone: "event" };
+  if (!OFF_MARK_KEYS.includes(a) || (b !== undefined && b !== "event")) return null;
+  const event = b === "event";
+  return { off: a, paid: !a.startsWith("unpaid"), half: a.endsWith("_half"), event, tone: markOf(a).tone + (event ? " atevent" : "") };
+}
+
+const joinMark = (paid, half, event) => (paid ? "paid" : "unpaid") + (half ? "_half" : "") + (event ? "+event" : "");
+
+// "½U+E" in a calendar's box; "unpaid half day, and an event" in words
+export function markShort(mark) {
+  const p = markParts(mark);
+  return !p ? "" : !p.off ? "E" : markOf(p.off).short + (p.event ? "+E" : "");
+}
+export function markWords(mark) {
+  const p = markParts(mark);
+  return !p ? "" : !p.off ? "Event as well as the kiosk" : markOf(p.off).label + (p.event ? ", and an event" : "");
+}
 
 /** What the marked dates come to: { paidOff, paidHalf, unpaidOff, unpaidHalf, event, off } (off = how many dates are days off). */
 export function marksToCounts(marks) {
   const c = { paidOff: 0, paidHalf: 0, unpaidOff: 0, unpaidHalf: 0, event: 0 };
   Object.values(marks || {}).forEach((k) => {
-    const m = markOf(k);
-    if (m) c[m.count]++;
+    const p = markParts(k);
+    if (p && p.off) c[markOf(p.off).count]++;
+    if (p && p.event) c.event++;
   });
   c.off = c.paidOff + c.paidHalf + c.unpaidOff + c.unpaidHalf;
   return c;
+}
+
+// the marks without their days off, or without their events: the other half of a date that is both stays
+const mapMarks = (marks, fn) => Object.fromEntries(Object.entries(marks || {}).map(([d, v]) => [d, fn(markParts(v), v)]).filter(([, v]) => v));
+export const withoutOffs = (marks) => mapMarks(marks, (p) => (p && p.event ? "event" : ""));
+export const withoutEvents = (marks) => mapMarks(marks, (p) => (p ? p.off : ""));
+export const onlyOffs = withoutEvents;
+
+/* ---------- choosing on the calendar ---------- */
+
+// what a date can be, as it is asked; paid or unpaid is a second question (setPaid)
+export const DAY_KINDS = [
+  { key: "off", label: "Day off", hint: "Not working", short: "", tone: "paid" },
+  { key: "half", label: "Half day off", hint: "Half the day at the kiosk", short: "½", tone: "paid half" },
+  { key: "event", label: "Event instead of the kiosk", hint: "A day off at the kiosk, and event pay", short: "E", tone: "paid atevent" },
+  { key: "halfEvent", label: "Half day at the kiosk, and an event", hint: "Half a day off at the kiosk, and event pay", short: "½E", tone: "paid half atevent" },
+  { key: "extra", label: "Event as well as the kiosk", hint: "A full day at the kiosk, and event pay", short: "E", tone: "event" },
+];
+
+export function kindOf(mark) {
+  const p = markParts(mark);
+  if (!p) return "";
+  if (!p.off) return "extra";
+  return p.event ? (p.half ? "halfEvent" : "event") : p.half ? "half" : "off";
+}
+
+/**
+ * The same days off with the paid offs given out so that the rules hold (offProblem): no more paid than
+ * there are, and none unpaid while one is left. They stay with the dates that have them where they can;
+ * `first` is given one before any other, `last` only if nothing else can use it. Offs that are left over
+ * go to the earliest unpaid ones, whole days before half days. No date is added, lost, or changes size.
+ */
+export function settleMarks(marks, paidHolidays, { first, last } = {}) {
+  const list = Object.keys(marks || {})
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((day) => ({ day, p: markParts(marks[day]) }))
+    .filter((x) => x.p);
+  const out = {};
+  list.forEach(({ day, p }) => !p.off && (out[day] = "event"));
+  const offs = list.filter((x) => x.p.off);
+  const rank = (x) => (x.day === first ? 0 : x.day === last ? 3 : x.p.paid ? 1 : 2);
+  let left = Number(paidHolidays) || 0;
+  [...offs]
+    .sort((a, b) => rank(a) - rank(b) || Number(a.p.half) - Number(b.p.half) || a.day - b.day)
+    .forEach(({ day, p }) => {
+      const size = p.half ? 0.5 : 1;
+      const paid = left >= size;
+      if (paid) left = r2(left - size);
+      out[day] = joinMark(paid, p.half, p.event);
+    });
+  return out;
+}
+
+/** The marks after saying what a date was (a key of DAY_KINDS, or "" for a full day at the kiosk). */
+export function setKind(marks, day, kind, paidHolidays) {
+  const next = { ...marks };
+  const was = markParts(marks[day]);
+  if (!kind) delete next[day];
+  else if (kind === "extra") next[day] = "event";
+  else {
+    const half = kind === "half" || kind === "halfEvent";
+    // as it was, if it is only the event that changes; otherwise unpaid until an off is found for it
+    next[day] = joinMark(!!was && was.paid && was.half === half, half, kind === "event" || kind === "halfEvent");
+  }
+  return settleMarks(next, paidHolidays);
+}
+
+/** The marks after making a date paid or unpaid, with another date changing the other way if need be. */
+export function setPaid(marks, day, paid, paidHolidays) {
+  const p = markParts(marks[day]);
+  if (!p || !p.off) return marks;
+  return settleMarks(marks, paidHolidays, paid ? { first: day } : { last: day });
+}
+
+/** The dates that became paid or unpaid between two sets of marks: [{ day, paid }]. */
+export function swapped(before, after) {
+  return Object.keys(after)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((day) => ({ day, a: markParts(before[day]), b: markParts(after[day]) }))
+    .filter(({ a, b }) => a && b && a.off && b.off && a.paid !== b.paid)
+    .map(({ day, b }) => ({ day, paid: b.paid }));
 }
 
 // 1 → "1st", 2 → "2nd", 11 → "11th", 22 → "22nd"
@@ -95,12 +205,14 @@ export function ordinal(n) {
   return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
 }
 
-/** The marked dates by kind: [{ key, list: "Paid off", days: "2nd, 24th" }] for each kind that has any. */
+/** The marked dates by kind: [{ key, list: "Paid off", days: "2nd, 24th" }] for each kind that has any. A date that is both is in both. */
 export function markList(marks, keys) {
   const days = Object.keys(marks || {}).map(Number).sort((a, b) => a - b);
+  const is = (d, key) => {
+    const p = markParts(marks[d]);
+    return !!p && (key === "event" ? p.event : p.off === key);
+  };
   return MARKS.filter((m) => !keys || keys.includes(m.key))
-    .map((m) => ({ key: m.key, list: m.list, days: days.filter((d) => marks[d] === m.key).map(ordinal).join(", ") }))
+    .map((m) => ({ key: m.key, list: m.list, days: days.filter((d) => is(d, m.key)).map(ordinal).join(", ") }))
     .filter((m) => m.days);
 }
-
-export const OFF_MARK_KEYS = ["paid", "paid_half", "unpaid", "unpaid_half"];

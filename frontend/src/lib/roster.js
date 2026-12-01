@@ -4,6 +4,7 @@ import { ordinal } from "./slip";
 /**
  * The roster, as the screen needs it. A date is stored as a short code (backend/roster.gs):
  *   "F1" full day at kiosk 1 · "M1" morning · "E2" evening · "M1,E2" both, at two kiosks · "O" off
+ *   "V" at an event instead of the kiosk · "M1,V" a morning at the kiosk, and an event
  * The server checks every code again on save.
  */
 
@@ -14,19 +15,21 @@ export const SHIFTS = [
 ];
 export const shiftOf = (key) => SHIFTS.find((s) => s.key === key);
 
-/** "M1,E2" → { off, parts: [{ shift, kiosk }] }; null for a date not filled in. */
+/** "M1,E2" → { off, event, parts: [{ shift, kiosk }] }; null for a date not filled in. */
 export function parseDay(v) {
   if (!v) return null;
-  if (v === "O") return { off: true, parts: [] };
-  return { off: false, parts: v.split(",").map((t) => ({ shift: t[0], kiosk: Number(t.slice(1)) })) };
+  if (v === "O") return { off: true, event: false, parts: [] };
+  const tokens = v.split(",");
+  const event = tokens[tokens.length - 1] === "V";
+  return { off: false, event, parts: (event ? tokens.slice(0, -1) : tokens).map((t) => ({ shift: t[0], kiosk: Number(t.slice(1)) })) };
 }
 
-/** What someone does at one kiosk on a date: { here: "M", away: [{ shift, kiosk }], off }. */
+/** What someone does at one kiosk on a date: { here: "M", away: [{ shift, kiosk }], off, event }. */
 export function dayAt(v, kioskId) {
   const d = parseDay(v);
   if (!d) return { blank: true, away: [] };
   const here = d.parts.find((p) => p.kiosk === kioskId);
-  return { off: d.off, here: here ? here.shift : null, away: d.parts.filter((p) => p.kiosk !== kioskId) };
+  return { off: d.off, event: d.event, here: here ? here.shift : null, away: d.parts.filter((p) => p.kiosk !== kioskId) };
 }
 
 /** Half a day at one kiosk and the other half at another: splitDay("E", 2, 1) → "M1,E2". */
@@ -39,9 +42,19 @@ export const splitDay = (shift, here, there) => (shift === "M" ? `M${here},E${th
  * unnoticed. `kept` is the kiosk the other half is at: where they already are for that half, or for the
  * full day, or — with the two halves changing places — for the half chosen here. `instead` is a kiosk
  * this shift moves them from. Half of a full day at a closed kiosk can't be kept: that is a new shift.
+ * An event is kept the same way (`event`): half a day here, and the event. A full day, or a half that
+ * already has its other half at another kiosk, leaves no room for one (`noEvent`).
  */
 export function shiftHere(v, shift, kioskId, kiosks) {
-  const parts = parseDay(v)?.parts || [];
+  const was = parseDay(v);
+  if (was && was.event) {
+    const away = was.parts.filter((p) => p.kiosk !== kioskId && p.shift === shift).map((p) => p.kiosk);
+    if (shift === "F") return { v: "F" + kioskId, kept: null, noEvent: true, instead: was.parts.filter((p) => p.kiosk !== kioskId).map((p) => p.kiosk) };
+    const otherHalf = was.parts.find((p) => p.kiosk !== kioskId && p.shift !== shift);
+    if (otherHalf) return { v: splitDay(shift, kioskId, otherHalf.kiosk), kept: otherHalf.kiosk, noEvent: true, instead: [] };
+    return { v: shift + kioskId + ",V", kept: null, event: true, instead: away };
+  }
+  const parts = was?.parts || [];
   const away = parts.filter((p) => p.kiosk !== kioskId);
   const open = (id) => !!kiosks.find((k) => k.id === id && k.active);
   if (shift === "F") return { v: "F" + kioskId, kept: null, instead: away.length ? away.map((p) => p.kiosk) : [] };
@@ -78,12 +91,30 @@ export function overlap(v, kiosks) {
 
 export const overlapWords = (o) => `times overlap ${fmtTime(o.from)} – ${fmtTime(o.to)}`;
 
-// how much of a day off: 1, 0.5 for one half shift on its own, 0
+// how much of a day off at the kiosk: 1, 0.5 for one half shift (with or without an event), 0
 export function dayOff(v) {
   const d = parseDay(v);
   if (!d) return 0;
-  if (d.off) return 1;
+  if (d.off || (d.event && !d.parts.length)) return 1;
   return d.parts.length === 1 && d.parts[0].shift !== "F" ? 0.5 : 0;
+}
+
+export const isEvent = (v) => !!parseDay(v)?.event;
+
+/**
+ * Days off so far, and the dates past the paid ones — in the order the slip counts them: offs, days at an
+ * event, half days, half days with an event. { used, over: { day: true } }
+ */
+export function offsUsed(list, offs) {
+  const days = list.map(({ d, v }) => ({ d, off: dayOff(v), event: isEvent(v) })).filter((x) => x.off);
+  const rank = (x) => (x.off === 1 ? 0 : 2) + (x.event ? 1 : 0);
+  let left = offs === null ? Infinity : offs;
+  const over = {};
+  [...days].sort((a, b) => rank(a) - rank(b) || a.d - b.d).forEach(({ d, off }) => {
+    if (left >= off) left -= off;
+    else over[d] = true;
+  });
+  return { used: days.reduce((n, x) => n + x.off, 0), over };
 }
 
 // 1.5 → "1½"
@@ -151,7 +182,8 @@ export function shiftWords(v, kiosks) {
   const d = parseDay(v);
   if (!d) return "not filled in";
   if (d.off) return "Off";
-  return d.parts.map((x) => `${shiftOf(x.shift).label} at ${(kiosks.find((k) => k.id === x.kiosk) || { name: "another kiosk" }).name}`).join(" and ");
+  const list = d.parts.map((x) => `${shiftOf(x.shift).label} at ${(kiosks.find((k) => k.id === x.kiosk) || { name: "another kiosk" }).name}`);
+  return (d.event ? [...list, list.length ? "an event" : "Event"] : list).join(" and ");
 }
 
 /** Three letters for each kiosk, never the same for two: { 1: "Kon", 2: "Kal" }. */
@@ -177,8 +209,10 @@ export function personSummary(p, dates, valueOf, kiosks) {
   const days = {};
   let blank = 0;
   let overlaps = 0;
+  let events = 0;
   dates.forEach(({ d }) => {
     if (d < p.from || d > p.to) return;
+    if (isEvent(valueOf(p, d))) events++;
     const v = valueOf(p, d);
     const day = parseDay(v);
     if (!day) blank++;
@@ -188,6 +222,7 @@ export function personSummary(p, dates, valueOf, kiosks) {
   return {
     blank,
     overlaps,
+    events,
     kiosks: kiosks
       .filter((k) => days[k.id])
       .map((k) => ({ id: k.id, name: k.name, days: days[k.id] }))
@@ -211,6 +246,7 @@ export function othersAt(people, person, d, kioskId, valueOf) {
     rest.push({ v, own });
     if (at.here) list.push(`${names[i]} ${shiftOf(at.here).label}`);
     else if (own && at.off) list.push(`${names[i]} Off`);
+    else if (own && at.event) list.push(`${names[i]} Event`);
   });
   const c = coverage(rest, kioskId);
   return { list, gap: !c.morning && !c.evening ? "nobody else" : !c.morning ? "nobody else in the morning" : !c.evening ? "nobody else in the evening" : "" };
@@ -225,6 +261,7 @@ function cellText(v, kioskId, codes, employed) {
   if (at.blank) return "-";
   if (at.off) return "Off";
   if (at.here) return shiftOf(at.here).short;
+  if (!at.away.length) return "Evnt";
   return "@" + (codes[at.away[0].kiosk] || "?");
 }
 
@@ -262,23 +299,29 @@ function dayWords(v, person, kiosks) {
   const d = parseDay(v);
   if (!d) return "-";
   if (d.off) return "Off";
-  return d.parts
-    .map((p) => {
-      const k = kiosks.find((x) => x.id === p.kiosk);
-      return `${shiftOf(p.shift).label}, ${shiftHours(k, p.shift)}` + (p.kiosk === person.kiosk_id || !k ? "" : `, ${k.name}`);
-    })
-    .join(" + ");
+  const list = d.parts.map((p) => {
+    const k = kiosks.find((x) => x.id === p.kiosk);
+    return `${shiftOf(p.shift).label}, ${shiftHours(k, p.shift)}` + (p.kiosk === person.kiosk_id || !k ? "" : `, ${k.name}`);
+  });
+  return (d.event ? [...list, "Event"] : list).join(" + ");
+}
+
+/** The dates someone is off, and at an event: { offs: ["5th"], events: ["12th"] }. */
+export function offDates(person, dates, valueOf) {
+  const pick = (fn) => dates.filter(({ d }) => fn(valueOf(person, d))).map(({ d }) => ordinal(d));
+  return { offs: pick((v) => v === "O"), events: pick(isEvent) };
 }
 
 /** One person's month, a line a date. */
 export function personText({ person, kiosks, month, valueOf }) {
   const dates = monthDates(month).filter(({ d }) => d >= person.from && d <= person.to);
   const home = kiosks.find((k) => k.id === person.kiosk_id);
-  const offs = dates.filter(({ d }) => dayOff(valueOf(person, d)) === 1).map(({ d }) => ordinal(d));
+  const { offs, events } = offDates(person, dates, valueOf);
   return [
     `${person.name} Roster - ${monthLabel(month)}`,
     ...(home ? [home.name] : []),
     `Off: ${offs.length ? offs.join(", ") : "none"}`,
+    ...(events.length ? [`Event: ${events.join(", ")}`] : []),
     "",
     ...dates.map(({ d, wd }) => `${wd} ${d}: ${dayWords(valueOf(person, d), person, kiosks)}`),
   ].join("\n");
@@ -298,7 +341,8 @@ export function kioskTable({ kiosk, kiosks, month, people, valueOf }) {
         const at = dayAt(valueOf(p, d), kiosk.id);
         if (at.blank) return { text: "" };
         if (at.off) return { text: "Off", tone: "off" };
-        if (at.here) return { text: shiftOf(at.here).label, tone: at.here === "F" ? "" : "part" };
+        if (at.here) return { text: shiftOf(at.here).label + (at.event ? " + event" : ""), tone: at.here === "F" ? "" : "part" };
+        if (!at.away.length) return { text: "Event", tone: "off" };
         const k = kiosks.find((x) => x.id === at.away[0].kiosk);
         return { text: k ? `at ${k.name}` : "", tone: "away" };
       }),

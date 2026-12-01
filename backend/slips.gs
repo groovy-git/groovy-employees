@@ -41,8 +41,18 @@ function daysInMonth_(ym) {
 /* ---------- days off: four kinds, typed as counts or marked on dates ---------- */
 
 const OFF_KEYS_ = ["paid_off", "paid_half", "unpaid_off", "unpaid_half"];
-// what a date of the slip's month can be marked as
-const DAY_MARKS_ = ["paid", "paid_half", "unpaid", "unpaid_half", "event"];
+// what a date of the slip's month can be marked as: one of these kinds of day off, "event", or both —
+// "unpaid+event" is a day away from the kiosk, at an event. "event" alone is an event as well as a full day.
+const OFF_MARKS_ = ["paid", "paid_half", "unpaid", "unpaid_half"];
+
+/** "unpaid+event" → { off: "unpaid", event: true }; null when it isn't a mark. */
+function markParts_(v) {
+    const p = String(v || "").split("+");
+    if (p.length === 1 && p[0] === "event") return { off: "", event: true };
+    if (OFF_MARKS_.indexOf(p[0]) < 0) return null;
+    if (p.length === 1) return { off: p[0], event: false };
+    return p.length === 2 && p[1] === "event" ? { off: p[0], event: true } : null;
+}
 
 // 2.5 → { full: 2, half: 1 }
 function splitHalf_(x) {
@@ -72,7 +82,7 @@ function offCounts_(s) {
 
 /**
  * The dates marked on a slip, checked: a day of that month they were employed (`span`, when known),
- * marked as one of DAY_MARKS_. Someone paid per event day has no days off, so only their event days
+ * marked as markParts_ reads it. Someone paid per event day has no days off, so only their event days
  * are kept. Anything else is dropped.
  */
 function cleanMarks_(marks, month, payType, span) {
@@ -84,8 +94,9 @@ function cleanMarks_(marks, month, payType, span) {
         const d = Number(k);
         const v = marks[k];
         if (!(d >= first && d <= last && Math.floor(d) === d)) return;
-        if (payType === "event" ? v !== "event" : DAY_MARKS_.indexOf(v) < 0) return;
-        out[String(d)] = v;
+        const parts = markParts_(v);
+        if (!parts || (payType === "event" && !parts.event)) return;
+        out[String(d)] = payType === "event" ? "event" : v;
     });
     return out;
 }
@@ -93,9 +104,11 @@ function cleanMarks_(marks, month, payType, span) {
 // what the marked dates come to: the four counts, the event days, and how many dates are days off
 function countsFromMarks_(marks) {
     const c = { paid_off: 0, paid_half: 0, unpaid_off: 0, unpaid_half: 0, event: 0 };
-    const key = { paid: "paid_off", paid_half: "paid_half", unpaid: "unpaid_off", unpaid_half: "unpaid_half", event: "event" };
+    const key = { paid: "paid_off", paid_half: "paid_half", unpaid: "unpaid_off", unpaid_half: "unpaid_half" };
     Object.keys(marks || {}).forEach((d) => {
-        if (key[marks[d]]) c[key[marks[d]]]++;
+        const parts = markParts_(marks[d]);
+        if (parts && parts.off) c[key[parts.off]]++;
+        if (parts && parts.event) c.event++;
     });
     c.off = c.paid_off + c.paid_half + c.unpaid_off + c.unpaid_half;
     return c;
@@ -439,6 +452,11 @@ function blankSlip_(e, month, ctx, id) {
     return s;
 }
 
+// event days with nothing to say what one pays
+function noRate_(s) {
+    return (s.event_days || 0) > 0 && !(s.event_rate > 0);
+}
+
 function applyFigures_(s, c) {
     s.base_salary = c.base_salary;
     s.days_off = c.days_off;
@@ -477,6 +495,7 @@ function apiSaveSlip_(p, ctx) {
         let s;
         let e;
         const isNew = !p.id;
+        let unrated = false; // the roster has events, but there is no rate for them yet: drafted at 0, see apiFinalizeSlip_
         const given = (v) => v !== undefined && v !== null && v !== "";
         if (isNew) {
             e = findBy_("Employees", "id", Number(p.employee_id));
@@ -488,6 +507,7 @@ function apiSaveSlip_(p, ctx) {
             s = blankSlip_(e, month, ctx, nextId_("Salary_Slips"));
             // no days off sent: the roster's, if every date on it is filled in
             if (p.day_marks === undefined && !OFF_KEYS_.concat("days_off").some((k) => given(p[k]))) startFromRoster_(s, e);
+            unrated = noRate_(s) && !given(p.event_days) && !given(p.event_rate) && !given(p.event_amount);
         } else {
             s = findBy_("Salary_Slips", "id", Number(p.id));
             if (!s) fail_("Slip not found", "NOT_FOUND");
@@ -513,7 +533,7 @@ function apiSaveSlip_(p, ctx) {
         const c = computeSlip_(
             p.base_salary === undefined ? s.base_salary : p.base_salary,
             s.salary_days, s.paid_holidays, off,
-            manual, { leave_amount: p.leave_amount, holiday_amount: p.holiday_amount, event_amount: p.event_amount },
+            manual, { leave_amount: p.leave_amount, holiday_amount: p.holiday_amount, event_amount: unrated ? 0 : p.event_amount },
             {
                 type: payTypeOf_(s),
                 days: fromMarks.event > 0 ? fromMarks.event : given(p.event_days) ? p.event_days : s.event_days,
@@ -556,7 +576,7 @@ function apiPrepareMonth_(p, ctx) {
         todo.forEach((e) => {
             const s = blankSlip_(e, month, ctx, slipId++);
             startFromRoster_(s, e);
-            const c = computeSlip_(s.base_salary, s.salary_days, s.paid_holidays, offCounts_(s), cleanRecurring_(e.recurring).map((l) => Object.assign({ qty: 0 }, l)), {}, { type: s.pay_type, days: 0, rate: s.event_rate });
+            const c = computeSlip_(s.base_salary, s.salary_days, s.paid_holidays, offCounts_(s), cleanRecurring_(e.recurring).map((l) => Object.assign({ qty: 0 }, l)), noRate_(s) ? { event_amount: 0 } : {}, { type: s.pay_type, days: s.event_days, rate: s.event_rate });
             applyFigures_(s, c);
             slips.push(s);
             const rows = itemRows_(s.id, c.items, itemId);
@@ -586,6 +606,9 @@ function apiFinalizeSlip_(p, ctx) {
         if (s.net_salary < 0) fail_("Deductions are more than the salary. Lower a deduction, or carry part of it to next month.");
         // no base and nothing earned: an event salesperson's slip for a month they did not work
         if (!(s.base_salary > 0) && !(s.earnings_total > 0)) fail_("Nothing to pay on this slip. Enter the event days, or delete the draft.");
+        // event days drafted from the roster for someone with no rate on their profile
+        if (noRate_(s) && !itemsOf_(s.id).some((i) => i.auto && i.category === EVENT_CATEGORY_ && i.amount > 0))
+            fail_("Enter the rate for an event day: this slip has " + s.event_days + (s.event_days === 1 ? " event day" : " event days") + " and no rate");
         const e = findBy_("Employees", "id", s.employee_id);
         if (e) stampEmployee_(s, e);
         checkSpan_(s); // their dates may have changed since the draft was saved

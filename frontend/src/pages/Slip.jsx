@@ -8,7 +8,7 @@ import { READ } from "../lib/load";
 import { slipGone, slipSaved } from "../lib/patch";
 import { goBack, navigate } from "../lib/router";
 import { fmtDateTime, r2 } from "../lib/format";
-import { OFF_MARK_KEYS, daysLabel, eventDaysLabel, markList, marksToCounts, offProblem, ordinal, slipFigures, validDaysOff } from "../lib/slip";
+import { OFF_MARK_KEYS, daysLabel, eventDaysLabel, markList, marksToCounts, offProblem, onlyOffs, ordinal, slipFigures, validDaysOff, withoutEvents, withoutOffs } from "../lib/slip";
 import { copyText, printHtml, slipPrintHtml, whatsappLink, whatsappText } from "../lib/print";
 import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Button, Empty, Field, MoneyInput, Sheet, SkeletonList, useConfirm } from "../components/ui";
@@ -23,9 +23,6 @@ const OFF_FIELDS = [
   ["unpaidOff", "Unpaid days off"],
   ["unpaidHalf", "Unpaid half days"],
 ];
-
-// the marks of these kinds only: { "2": "paid", "5": "event" } → { "5": "event" } for ["event"]
-const onlyMarks = (marks, keys) => Object.fromEntries(Object.entries(marks || {}).filter(([, v]) => keys.includes(v)));
 
 // what the editor holds, from a slip as the server sent it
 function formOf(d) {
@@ -191,7 +188,7 @@ function DraftSlip({ d, setD, q }) {
   const applyMarks = (marks) => {
     const c = marksToCounts(marks);
     const next = { ...f, marks };
-    const offChanged = JSON.stringify(onlyMarks(marks, OFF_MARK_KEYS)) !== JSON.stringify(onlyMarks(f.marks, OFF_MARK_KEYS));
+    const offChanged = JSON.stringify(onlyOffs(marks)) !== JSON.stringify(onlyOffs(f.marks));
     if (offChanged) Object.assign(next, { leaveAmount: "", holidayAmount: "" });
     if (c.off > 0) Object.assign(next, { paidOff: String(c.paidOff), paidHalf: String(c.paidHalf), unpaidOff: String(c.unpaidOff), unpaidHalf: String(c.unpaidHalf) });
     if (c.event > 0 && String(c.event) !== f.eventDays) Object.assign(next, { eventDays: String(c.event), eventAmount: "" });
@@ -252,21 +249,22 @@ function DraftSlip({ d, setD, q }) {
   // a draft whose month has a roster: what it says, and the way to take it over
   const ro = eventPaid ? null : d.roster;
   const roWords = ro
-    ? [ro.off ? `${ro.off} off` : "", ro.half ? `${ro.half} half shift${ro.half === 1 ? "" : "s"}` : "", ro.off || ro.half ? "" : "no days off", ro.blank ? `${ro.blank} date${ro.blank === 1 ? "" : "s"} not filled in` : ""]
+    ? [ro.off ? `${ro.off} off` : "", ro.event ? `${ro.event} event day${ro.event === 1 ? "" : "s"}` : "", ro.half ? `${ro.half} half shift${ro.half === 1 ? "" : "s"}` : "", ro.off || ro.half || ro.event ? "" : "no days off", ro.blank ? `${ro.blank} date${ro.blank === 1 ? "" : "s"} not filled in` : ""]
         .filter(Boolean)
         .join(" · ")
     : "";
   const fillFromRoster = async () => {
     const text =
       `The days off on this slip become the roster's: ${roWords}. Paid offs this month: ${ro.holidays}.` +
+      (ro.event ? " Event days are counted from the dates." : "") +
       (ro.blank ? ` The ${ro.blank === 1 ? "date" : "dates"} not filled in will count as worked.` : "") +
-      " Event days, other lines and the note stay.";
+      (ro.event ? " Other lines and the note stay." : " Event days, other lines and the note stay.");
     if (!(await confirm({ title: "Fill from the roster?", text, okText: "Fill" }))) return;
     run("Filling from the roster…", async () => {
       if (dirty) await save();
       const r = await api("fillSlipFromRoster", { id: s.id });
       adopt(r.data);
-      toast(r.message, "success", 4000);
+      toast(r.message, /Enter the rate/.test(r.message) ? "warn" : "success", 5000);
     });
   };
 
@@ -329,7 +327,7 @@ function DraftSlip({ d, setD, q }) {
             <span>
               {eventDates[0].days} <span className="muted">({eventDaysLabel(fig.eventDays)})</span>
             </span>
-            <button type="button" className="link-btn" onClick={() => applyMarks(onlyMarks(f.marks, OFF_MARK_KEYS))}>
+            <button type="button" className="link-btn" onClick={() => applyMarks(withoutEvents(f.marks))}>
               Clear dates
             </button>
           </div>
@@ -426,7 +424,7 @@ function DraftSlip({ d, setD, q }) {
                         <span className="right">{x.days}</span>
                       </div>
                     ))}
-                    <button type="button" className="link-btn" onClick={() => applyMarks(onlyMarks(f.marks, ["event"]))}>
+                    <button type="button" className="link-btn" onClick={() => applyMarks(withoutOffs(f.marks))}>
                       Clear dates and type the totals
                     </button>
                   </div>

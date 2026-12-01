@@ -21,32 +21,53 @@ function runTests() {
     eq("roster: off", cleanDay_(" O "), "O");
     eq("roster: cleared", cleanDay_(null), "");
     eq("roster: nonsense", ["X1", "F", "F1,M1", "M1,M2", "O,F1", "M1,E1,E2", "F0", "F1,", "{}"].map(cleanDay_), [null, null, null, null, null, null, null, null, null]);
-    eq("roster: what is a day off", ["F1", "M1,E2", "M1", "E1", "O", "", undefined].map(dayOff_), [0, 0, 0.5, 0.5, 1, 0, 0]);
+    eq("roster: an event", ["V", "M1,V", "E2,V"].map(cleanDay_), ["V", "M1,V", "E2,V"]);
+    eq("roster: no event on a full day, on an off, twice or first", ["F1,V", "O,V", "M1,E2,V", "V,V", "V,M1", "V1", ",V"].map(cleanDay_), [null, null, null, null, null, null, null]);
+    eq("roster: what is a day off", ["F1", "M1,E2", "M1", "E1", "O", "", undefined, "V", "M1,V", "E2,V"].map(dayOff_), [0, 0, 0.5, 0.5, 1, 0, 0, 1, 0.5, 0.5]);
+    eq("marks: two parts", ["paid", "unpaid+event", "event", "event+paid", "paid+paid", "paid+event+event", "", "paid_half+event", "+event"].map((m) => { const x = markParts_(m); return x ? x.off + (x.event ? "&" : "") : null; }), ["paid", "unpaid&", "&", null, null, null, null, "paid_half&", null]);
+    eq("marks: counted in both", countsFromMarks_({ 1: "paid+event", 2: "unpaid_half+event", 3: "event", 4: "unpaid" }), { paid_off: 1, paid_half: 0, unpaid_off: 1, unpaid_half: 1, event: 3, off: 3 });
+    eq("marks: per event day, only the event is left", cleanMarks_({ 1: "paid+event", 2: "unpaid", 3: "event", 4: "junk+event" }, "2026-09", "event"), { 1: "event", 3: "event" });
 
     // the roster as a slip's marks: whole offs use the paid ones first, then the half shifts
     const wk = { from: 1, to: 5 };
-    eq("marks: within the paid offs", rosterMarks_({ 1: "O", 2: "F1", 3: "M1", 4: "F1", 5: "F1" }, wk, 2), { marks: { 1: "paid", 3: "paid_half" }, off: 1, half: 1, blank: 0 });
-    eq("marks: beyond them", rosterMarks_({ 1: "O", 2: "O", 3: "E1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "paid", 2: "unpaid", 3: "unpaid_half" }, off: 2, half: 1, blank: 0 });
-    eq("marks: the off is paid before an earlier half shift", rosterMarks_({ 1: "M1", 2: "O", 3: "M1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "unpaid_half", 2: "paid", 3: "unpaid_half" }, off: 1, half: 2, blank: 0 });
-    eq("marks: half a paid off goes to a half shift", rosterMarks_({ 1: "M1", 2: "O", 3: "M1", 4: "O", 5: "F1" }, wk, 1.5), { marks: { 1: "paid_half", 2: "paid", 3: "unpaid_half", 4: "unpaid" }, off: 2, half: 2, blank: 0 });
-    eq("marks: no paid offs", rosterMarks_({ 1: "O", 2: "M1", 3: "F1", 4: "F1", 5: "F1" }, wk, 0), { marks: { 1: "unpaid", 2: "unpaid_half" }, off: 1, half: 1, blank: 0 });
-    eq("marks: blank dates are counted", rosterMarks_({ 1: "O" }, wk, 2), { marks: { 1: "paid" }, off: 1, half: 0, blank: 4 });
-    eq("marks: only the days employed", rosterMarks_({ 1: "O", 4: "O", 5: "F1" }, { from: 4, to: 5 }, 2), { marks: { 4: "paid" }, off: 1, half: 0, blank: 0 });
-    eq("marks: skipped dates count as worked", rosterMarks_({ 1: "O", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1, { 1: "event" }), { marks: { 2: "paid" }, off: 1, half: 0, blank: 0 });
+    eq("marks: within the paid offs", rosterMarks_({ 1: "O", 2: "F1", 3: "M1", 4: "F1", 5: "F1" }, wk, 2), { marks: { 1: "paid", 3: "paid_half" }, off: 1, half: 1, event: 0, onTop: [], blank: 0 });
+    eq("marks: beyond them", rosterMarks_({ 1: "O", 2: "O", 3: "E1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "paid", 2: "unpaid", 3: "unpaid_half" }, off: 2, half: 1, event: 0, onTop: [], blank: 0 });
+    eq("marks: the off is paid before an earlier half shift", rosterMarks_({ 1: "M1", 2: "O", 3: "M1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "unpaid_half", 2: "paid", 3: "unpaid_half" }, off: 1, half: 2, event: 0, onTop: [], blank: 0 });
+    eq("marks: half a paid off goes to a half shift", rosterMarks_({ 1: "M1", 2: "O", 3: "M1", 4: "O", 5: "F1" }, wk, 1.5), { marks: { 1: "paid_half", 2: "paid", 3: "unpaid_half", 4: "unpaid" }, off: 2, half: 2, event: 0, onTop: [], blank: 0 });
+    eq("marks: no paid offs", rosterMarks_({ 1: "O", 2: "M1", 3: "F1", 4: "F1", 5: "F1" }, wk, 0), { marks: { 1: "unpaid", 2: "unpaid_half" }, off: 1, half: 1, event: 0, onTop: [], blank: 0 });
+    eq("marks: blank dates are counted", rosterMarks_({ 1: "O" }, wk, 2), { marks: { 1: "paid" }, off: 1, half: 0, event: 0, onTop: [], blank: 4 });
+    eq("marks: only the days employed", rosterMarks_({ 1: "O", 4: "O", 5: "F1" }, { from: 4, to: 5 }, 2), { marks: { 4: "paid" }, off: 1, half: 0, event: 0, onTop: [], blank: 0 });
+    eq("marks: a roster off that the slip has as an event is both", rosterMarks_({ 1: "O", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1, { 1: "event" }), { marks: { 1: "unpaid+event", 2: "paid" }, off: 1, half: 0, event: 1, onTop: [], blank: 0 });
+    eq("marks: an event on a full day is as well as it", rosterMarks_({ 1: "F1", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1, { 1: "event" }), { marks: { 1: "event", 2: "paid" }, off: 1, half: 0, event: 1, onTop: [1], blank: 0 });
+    eq("marks: events on the roster", rosterMarks_({ 1: "V", 2: "O", 3: "M1,V", 4: "M1", 5: "F1" }, wk, 2), { marks: { 1: "paid+event", 2: "paid", 3: "unpaid_half+event", 4: "unpaid_half" }, off: 1, half: 1, event: 2, onTop: [], blank: 0 });
+    eq("marks: offs, then events, then half days", rosterMarks_({ 1: "M1,V", 2: "V", 3: "M1", 4: "O", 5: "V" }, wk, 2.5), { marks: { 1: "unpaid_half+event", 2: "paid+event", 3: "paid_half", 4: "paid", 5: "unpaid+event" }, off: 1, half: 1, event: 3, onTop: [], blank: 0 });
     // whatever the roster, the slip's own rules accept it
+    // and the pay is what it must be: the base, less a day's salary for each day away beyond the paid offs
+    // (or plus it, for each paid off not taken), plus the rate for each event — worked out here by itself
     let odd = 0;
-    for (let n = 0; n < 243; n++) {
+    let wrong = 0;
+    for (let n = 0; n < 3125; n++) {
         const days = {};
-        for (let d = 1, x = n; d <= 5; d++, x = Math.floor(x / 3)) days[d] = ["F1", "M1", "O"][x % 3];
+        let away = 0;
+        let events = 0;
+        for (let d = 1, x = n; d <= 5; d++, x = Math.floor(x / 5)) {
+            days[d] = ["F1", "M1", "O", "V", "E1,V"][x % 5];
+            away += [0, 0.5, 1, 1, 0.5][x % 5];
+            events += [0, 0, 0, 1, 1][x % 5];
+        }
         [0, 0.5, 1, 1.5, 2, 3].forEach((h) => {
             try {
-                checkOff_(countsFromMarks_(rosterMarks_(days, wk, h).marks), h);
+                const k = countsFromMarks_(rosterMarks_(days, wk, h).marks);
+                checkOff_(k, h);
+                if (k.event !== events) wrong++;
+                if (computeSlip_(15000, 30, h, k, [], {}, { type: "monthly", days: k.event, rate: 800 }).net_salary !== 15000 - 500 * (away - h) + 800 * events) wrong++;
             } catch (e) {
                 odd++;
             }
         });
     }
-    eq("marks: 1,458 rosters all keep to the slip's rules", odd, 0);
+    eq("marks: 18,750 rosters all keep to the slip's rules", odd, 0);
+    eq("marks: and every one pays what it must", wrong, 0);
 
     const line = (c, category) => c.items.filter((i) => i.category === category)[0] || null;
 

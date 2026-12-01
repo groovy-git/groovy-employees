@@ -28,7 +28,7 @@ Net salary = Base salary + Earnings − Deductions
     - 0 days off: the holiday not taken is paid as an extra day, ₹500 on ₹15,000.
     - A half day is half a day. 2 paid half days use up the 1 paid holiday.
     - Paid days off can't be more than the paid holidays, and paid holidays are used first: a day can't be marked unpaid while a paid holiday is left.
-- **Pick dates.** Instead of typing the totals, tap **Pick dates** and mark each date on the month's calendar: paid or unpaid day off, paid or unpaid half day, or event day. The totals and the event days are then counted from the dates, and the slip lists them:
+- **Pick dates.** Instead of typing the totals, tap **Pick dates** and mark each date on the month's calendar: day off, half day off, **event instead of the kiosk** (a day off there and event pay), half day and an event, or an event as well as a full day. An off is paid while a paid one is left; **Paid | Unpaid** changes which ones are, swapping with another date. Which off is unpaid never changes the pay. The totals and the event days are then counted from the dates, and the slip lists them:
     ```
     Days off       : 4 (1 paid holiday, 3 unpaid)
     Paid off       : 2nd
@@ -71,7 +71,7 @@ Some salespeople work only at events and have no monthly salary. On their profil
 
 - **By person** (the switch under the month) is one person's whole month as a calendar, whatever kiosks they work at. Tap a date to change it: the kiosk is chosen at the top, and it says who else is there that day. **Fill many dates** and **Copy last month** are for that person only. Both ways are the same roster: a change in one shows in the other.
 - **Shifts** come from the kiosk's timings. Full is the whole day. Morning and Evening split it where the half shifts change (halfway, unless you set it).
-- **One date:** tap its box. **Many dates:** tap the person's name, choose the shift, the dates and the weekdays. **Copy last month** fills the dates not filled in with the shift from the same weekday four or five weeks earlier; offs are not copied.
+- **One date:** tap its box. **Many dates:** tap the person's name, choose the shift, the dates and the weekdays. **Copy last month** fills the dates not filled in with the shift from the same weekday four or five weeks earlier; offs and events are not copied.
 - **Covering at another kiosk:** tap **Add cover** and give them a shift there. Their own kiosk shows where they are.
 - **Half a day at each of two kiosks:** tap the box and choose under **Half here, half at another kiosk**. Both kiosks show it at once and it is a full day. For many dates, tap the name, choose Morning or Evening, and choose the kiosk for the other half. Giving half a day here to someone who is at another kiosk keeps their other half there; **Morning only** or **Evening only** drops it.
 - **Overlapping times:** if the morning at one kiosk ends after the evening at the other starts, the box shows ⚠ and the times. It can still be saved. Setting the same change time for both (**More → Kiosks**) removes it.
@@ -82,10 +82,12 @@ Some salespeople work only at events and have no monthly salary. On their profil
 
 **What it means for pay**
 
+- An **Event** instead of the kiosk is a day off at the kiosk **and** an event day: it uses a paid off while one is left, otherwise a day's salary is deducted, and the event rate is added. With half the day at the kiosk it is half a day off and the full event rate.
 - An **Off** is a day off. A **half shift on its own is half a day off**. Two halves at two kiosks are a full day. A full shift is one day whatever the kiosk's hours.
 - Each person's number of **paid offs** is **Paid holidays a month** on their profile (or the one in Settings). An admin can change it for one month on the roster; a manager can't, because it changes pay. An off not taken is still paid as an extra day.
 - **A new draft slip takes its days off from the roster** when every date the person was employed is filled in. If any date isn't, the draft is made as if there were no roster.
-- **Fill from roster** on a draft slip takes the days off again, for example after the roster changed. Offs use the paid ones first, then half shifts. Event days, other lines and the note stay. A date marked as an event day stays one.
+- **Fill from roster** on a draft slip takes the days off and the events again, for example after the roster changed. Offs use the paid ones first, then events, then half shifts; the pay is the same in any order. Other lines and the note stay. A date the slip has as an event and the roster as off becomes both. With events on the roster, the event days are counted from the dates.
+- Someone with events and no rate on their profile still gets a draft; it can't be finalized until the rate is entered.
 - A slip never changes by itself when the roster does, and a final slip is never touched.
 
 ---
@@ -302,7 +304,7 @@ Groovy Employees sits beside Groovy Kiosk, so it takes on whatever sharing the f
 
 ```
 backend/   Apps Script (.gs): api.gs (doPost + action table), auth, employees, kiosks, roster, slips (the maths), slipdoc (text, PDF, email), setup
-  dev/     mock-gas.js (in-memory Apps Script, Sheets and Drive), e2e.js (805 checks), server.js (local API)
+  dev/     mock-gas.js (in-memory Apps Script, Sheets and Drive), e2e.js (908 checks), server.js (local API)
 frontend/  Vite + React PWA: src/pages (screens), src/components, src/lib (api, slip figures, printing)
 ```
 

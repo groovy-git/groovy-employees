@@ -8,7 +8,7 @@ import { runBusy } from "../lib/busy";
 import { navigate } from "../lib/router";
 import { fmtDateTime, isAdmin, monthLabel, plural, shiftMonth, thisMonth, validMonth } from "../lib/format";
 import {
-  SHIFTS, copyFrom, coverage, dayAt, dayOff, editList, halves, loadEdits, monthDates, otherUnsaved, othersAt, overlap, overlapWords, parseDay,
+  SHIFTS, copyFrom, coverage, dayAt, editList, halves, loadEdits, monthDates, offsUsed, otherUnsaved, othersAt, overlap, overlapWords, parseDay,
   putEdit, rebaseEdits, shiftHours, shiftOf, shortNames, storeEdits,
 } from "../lib/roster";
 import TopBar, { OldFigures, Updating } from "../components/TopBar";
@@ -172,18 +172,8 @@ function RosterMonth({ month }) {
   const names = shortNames(people);
   const canCover = data.people.filter((p) => !people.includes(p));
 
-  // days off so far, and the dates that go past the paid ones (as the slip counts them: the whole offs
-  // use the paid ones first, then the half shifts)
-  const offsOf = (p) => {
-    const list = dates.filter(({ d }) => employed(p, d)).map(({ d }) => ({ d, off: dayOff(valueOf(p, d)) })).filter((x) => x.off);
-    let left = p.offs === null ? Infinity : p.offs;
-    const over = {};
-    [...list.filter((x) => x.off === 1), ...list.filter((x) => x.off < 1)].forEach(({ d, off }) => {
-      if (left >= off) left -= off;
-      else over[d] = true;
-    });
-    return { used: list.reduce((n, x) => n + x.off, 0), over };
-  };
+  // days off so far (a day at an event is one), and the dates past the paid ones, as the slip counts them
+  const offsOf = (p) => offsUsed(dates.filter(({ d }) => employed(p, d)).map(({ d }) => ({ d, v: valueOf(p, d) })), p.offs);
   const offs = Object.fromEntries(people.map((p) => [p.id, offsOf(p)]));
 
   // who is missing, date by date
@@ -212,7 +202,7 @@ function RosterMonth({ month }) {
   const save = async () => {
     setBusy(true);
     try {
-      const r = await runBusy("Saving the roster…", () => api("saveRoster", { month, changes: list.map(({ employee_id, day, v, was }) => ({ employee_id, day, v, was })) }));
+      const r = await runBusy("Saving the roster…", () => api("saveRoster", { month, ev: 1, changes: list.map(({ employee_id, day, v, was }) => ({ employee_id, day, v, was })) }));
       setEdits({});
       replace(r.data);
       toast(r.message, "success");
@@ -233,7 +223,7 @@ function RosterMonth({ month }) {
   const copyLast = async (list) => {
     const prev = shiftMonth(month, -1);
     try {
-      const before = (await runBusy("Reading last month…", () => api("getRoster", { month: prev }))).data;
+      const before = (await runBusy("Reading last month…", () => api("getRoster", { month: prev, ev: 1 }))).data;
       const open = new Set(data.kiosks.filter((k) => k.active).map((k) => k.id));
       const changes = [];
       list.forEach((p) => {
@@ -243,13 +233,13 @@ function RosterMonth({ month }) {
           if (!employed(p, d) || valueOf(p, d)) return; // only dates not filled in
           const v = old.days[copyFrom(month, d)];
           const day = parseDay(v);
-          if (!day || day.off || !day.parts.every((x) => open.has(x.kiosk))) return;
+          if (!day || day.off || day.event || !day.parts.every((x) => open.has(x.kiosk))) return;
           changes.push({ person: p, d, v });
         });
       });
       if (!changes.length) return toast(`Nothing to copy from ${monthLabel(prev)}.`, "warn", 3500);
       setMany(changes);
-      toast(`${plural("shift", changes.length)} copied. Offs are not copied; check and save.`, "success", 4500);
+      toast(`${plural("shift", changes.length)} copied. Offs and events are not copied; check and save.`, "success", 4500);
     } catch (ex) {
       toast(ex.message, "error");
     }
@@ -258,7 +248,7 @@ function RosterMonth({ month }) {
   const saveOffs = async (p, value) => {
     if (!fresh) return toast("Still updating. Try again in a moment.", "warn"); // one more than an old number would be wrong
     try {
-      const r = await runBusy("Saving offs…", () => api("setRosterOffs", { month, employee_id: p.id, offs: value }));
+      const r = await runBusy("Saving offs…", () => api("setRosterOffs", { month, ev: 1, employee_id: p.id, offs: value }));
       replace(r.data);
       toast(r.message, "success");
     } catch (ex) {
@@ -446,9 +436,12 @@ function RosterMonth({ month }) {
               <span>
                 <span className="sw rc-O" /> Off
               </span>
+              <span>
+                <span className="sw rc-V" /> Event
+              </span>
             </div>
             <div className="tiny muted center mt">
-              A half shift counts as half a day off.
+              A half shift counts as half a day off, an event as a day off with event pay.
               {data.updated_at ? ` Last saved by ${data.updated_by}, ${fmtDateTime(data.updated_at)}.` : ""}
             </div>
           </>
@@ -567,15 +560,16 @@ function Cell({ p, d, v, edit, over, employed, kiosk, kiosks, onTap }) {
   const at = dayAt(v, kiosk.id);
   const away = at.away[0];
   const awayName = away ? (kiosks.find((k) => k.id === away.kiosk) || { name: "another kiosk" }).name : "";
-  const main = at.blank ? "" : at.off ? "Off" : at.here ? shiftOf(at.here).label : shiftOf(away.shift).label + (at.away[1] ? " +" : "");
-  const tone = at.blank ? "blank" : at.off ? "O" : at.here || "away";
+  const event = at.event && !at.here && !away;
+  const main = at.blank ? "" : at.off ? "Off" : event ? "Event" : at.here ? shiftOf(at.here).label : shiftOf(away.shift).label + (at.away[1] ? " +" : "");
+  const tone = at.blank ? "blank" : at.off ? "O" : event ? "V" : at.here || "away";
   const both = overlap(v, kiosks);
   return (
     <button
       type="button"
       className={`rc rc-${tone}` + (over ? " over" : "") + (edit ? " edited" : "") + (edit && edit.clash ? " clash" : "")}
       onClick={onTap}
-      aria-label={`${p.name}, ${d}: ${main || "not filled in"}${away ? " at " + awayName : ""}${both ? ", " + overlapWords(both) : ""}${over ? ", more than the paid offs" : ""}${edit ? ", not saved" : ""}`}
+      aria-label={`${p.name}, ${d}: ${main || "not filled in"}${away ? " at " + awayName : ""}${at.event && !event ? " and an event" : ""}${both ? ", " + overlapWords(both) : ""}${over ? ", more than the paid offs" : ""}${edit ? ", not saved" : ""}`}
     >
       {main || <Plus size={14} />}
       {away && (
@@ -585,6 +579,7 @@ function Cell({ p, d, v, edit, over, employed, kiosk, kiosks, onTap }) {
           {awayName}
         </small>
       )}
+      {at.event && !event && <small>+ event</small>}
       {over && <small>unpaid</small>}
     </button>
   );
