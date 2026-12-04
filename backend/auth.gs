@@ -17,7 +17,18 @@ function newSalt_() {
 }
 
 function publicUser_(u) {
-    return { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, active: u.active };
+    return { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, active: u.active, employee_id: u.employee_id || 0 };
+}
+
+/**
+ * A salesperson's employee, or why their login no longer works: the employee was deleted, or has left
+ * and their last day has passed. Every request checks it, so leaving ends the login by itself.
+ */
+function salesEmployee_(u) {
+    const e = u.employee_id ? findBy_("Employees", "id", Number(u.employee_id)) : null;
+    if (!e) return { error: "This login isn't linked to an employee. Ask an admin." };
+    if (e.status === "left" && (!e.dol || String(e.dol) < todayStr_())) return { error: "Your login has ended. Ask an admin." };
+    return { employee: e };
 }
 
 function validatePassword_(pwd) {
@@ -55,6 +66,14 @@ function authenticate_(token) {
         cache.remove("s_" + token);
         fail_("Account inactive. Contact an admin.", "AUTH_EXPIRED");
     }
+    if (user.role === "salesperson") {
+        const s = salesEmployee_(user);
+        if (s.error) {
+            cache.remove("s_" + token);
+            fail_(s.error, "AUTH_EXPIRED");
+        }
+        return { user, token, employee: s.employee };
+    }
     return { user, token };
 }
 
@@ -90,6 +109,8 @@ function apiLogin_(p) {
         fail_("Invalid email or password");
     }
     if (!u.active) fail_("Account inactive. Contact an admin.");
+    const sales = u.role === "salesperson" ? salesEmployee_(u) : null;
+    if (sales && sales.error) fail_(sales.error);
     cache.remove(fk);
 
     const token = withLock_(() => {
@@ -102,7 +123,7 @@ function apiLogin_(p) {
     const data = { token, user: publicUser_(u) };
     // the first screen's figures, if the app asked for them: otherwise it has to come straight back for
     // them, and every trip to Google is seconds. After the lock, so nobody's save waits for it.
-    if (Array.isArray(p.reads) && p.reads.length && p.reads.length <= MAX_READS_) data.loaded = runReads_(p.reads, { user: u, token });
+    if (Array.isArray(p.reads) && p.reads.length && p.reads.length <= MAX_READS_) data.loaded = runReads_(p.reads, { user: u, token, employee: sales && sales.employee });
     return { data };
 }
 
@@ -131,7 +152,9 @@ function apiForgotPassword_(p) {
     cache.put(dayKey, String(sentToday + 1), 21600);
 
     const u = findBy_("Users", "email", email);
-    if (!u || !u.active) return { message: okMsg };
+    // a salesperson's password is set by an admin (the owner's rule): no code, and the same answer, so
+    // this doesn't tell anyone which addresses are salespeople
+    if (!u || !u.active || u.role === "salesperson") return { message: okMsg };
 
     const otp = String(Math.floor(100000 + Math.random() * 900000));
     withLock_(() => {
@@ -169,7 +192,7 @@ function apiResetPassword_(p) {
 
     return withLock_(() => {
         const u = findBy_("Users", "email", email);
-        if (!u || !u.otp || u.otp_exp < nowStr_() || hashPwd_(otp, u.salt) !== u.otp) {
+        if (!u || u.role === "salesperson" || !u.otp || u.otp_exp < nowStr_() || hashPwd_(otp, u.salt) !== u.otp) {
             cache.put(fk, String(num_(cache.get(fk), 0) + 1), 600);
             fail_("Invalid or expired code");
         }
@@ -209,11 +232,37 @@ function apiChangePassword_(p, ctx) {
 /* ---------- logins ---------- */
 
 function roleLabel_(role) {
-    return role === "owner" ? "Admin" : role === "manager" ? "Manager" : String(role || "no role");
+    return role === "owner" ? "Admin" : role === "manager" ? "Manager" : role === "salesperson" ? "Salesperson" : String(role || "no role");
 }
 
 function apiListUsers_(p, ctx) {
-    return { data: rows_("Users").map((u) => Object.assign(publicUser_(u), { created_at: u.created_at })) };
+    const emps = {};
+    rows_("Employees").forEach((e) => (emps[e.id] = e));
+    return {
+        data: rows_("Users").map((u) => {
+            const out = Object.assign(publicUser_(u), { created_at: u.created_at });
+            // a salesperson's employee: their name, and whether the login still works
+            if (u.role === "salesperson") {
+                const e = emps[u.employee_id];
+                out.employee = e ? { id: e.id, name: e.name, emp_no: e.emp_no, left: !salesEmployee_(u).employee } : null;
+            }
+            return out;
+        }),
+    };
+}
+
+// the employee a salesperson's login is for: one that exists, still works here, and has no login yet
+function loginEmployee_(p, u) {
+    const id = Number(p.employee_id) || (u && u.employee_id) || 0;
+    if (!id) fail_("Choose the employee this login is for");
+    const e = findBy_("Employees", "id", id);
+    if (!e) fail_("Employee not found");
+    // a login already theirs can still be renamed or given a new password after they leave
+    const same = u && Number(u.employee_id) === id;
+    if (!same && e.status === "left" && (!e.dol || String(e.dol) < todayStr_())) fail_(e.name + " has left");
+    const other = rows_("Users").find((x) => x.role === "salesperson" && Number(x.employee_id) === id && (!u || x.id !== u.id));
+    if (other) fail_(e.name + " already has a login (" + other.email + ")");
+    return e;
 }
 
 function apiSaveUser_(p, ctx) {
@@ -221,8 +270,8 @@ function apiSaveUser_(p, ctx) {
     const email = str_(p.email).toLowerCase();
     // never guessed: a login made an admin by accident would see every salary
     const role = str_(p.role);
-    if (role && ROLES.indexOf(role) < 0) fail_("Choose Admin or Manager");
-    if (!p.id && !role) fail_("Choose Admin or Manager for this login");
+    if (role && ROLES.indexOf(role) < 0) fail_("Choose Admin, Manager or Salesperson");
+    if (!p.id && !role) fail_("Choose Admin, Manager or Salesperson for this login");
     if (!name) fail_("Name is required");
     if (!EMAIL_RE_.test(email)) fail_("Valid email is required");
 
@@ -234,11 +283,16 @@ function apiSaveUser_(p, ctx) {
             if (!u) fail_("Login not found");
             if (dup && dup.id !== u.id) fail_("Email already in use");
             const was = u.role;
+            const wasEmp = u.employee_id || 0;
             if (role && role !== was && u.id === ctx.user.id) fail_("You cannot change your own role");
+            const sales = (role || was) === "salesperson" ? loginEmployee_(p, was === "salesperson" ? u : null) : null;
             u.name = name;
             u.email = email;
             u.phone = str_(p.phone);
             if (role) u.role = role; // not sent (an app from before there were roles): they keep theirs
+            u.employee_id = sales ? sales.id : 0; // only a salesperson's login is someone's
+            // another employee is another person's roster: nothing of the first may stay open
+            if (u.employee_id !== wasEmp) endUserSessions_(u.id);
             if (p.password) {
                 validatePassword_(p.password);
                 u.salt = newSalt_();
@@ -252,15 +306,16 @@ function apiSaveUser_(p, ctx) {
             return { message: "Login updated", data: publicUser_(u) };
         }
         if (dup) fail_("Email already in use");
+        const sales = role === "salesperson" ? loginEmployee_(p, null) : null;
         validatePassword_(p.password);
         const salt = newSalt_();
         const u = {
             id: nextId_("Users"), name, email, phone: str_(p.phone), role,
             pwd_hash: hashPwd_(String(p.password), salt), salt, active: 1, otp: "", otp_exp: "",
-            created_at: now, updated_at: now,
+            created_at: now, updated_at: now, employee_id: sales ? sales.id : 0,
         };
         appendRows_("Users", [u]);
-        log_(ctx, "CREATE", "Users", u.id, name + " — " + roleLabel_(role));
+        log_(ctx, "CREATE", "Users", u.id, name + " — " + roleLabel_(role) + (sales ? " (" + sales.name + ")" : ""));
         return { message: "Login added", data: publicUser_(u) };
     });
 }

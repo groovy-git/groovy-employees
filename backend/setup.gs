@@ -29,16 +29,17 @@ function alert_(msg) {
 /* ---------- reset all data (going live after testing) ---------- */
 
 // the tabs that hold the data. Users (the logins), Settings and Kiosks are not in this list: they are kept.
-const RESET_TABS_ = ["Employees", "Salary_Slips", "Slip_Items", "Roster", "Activity_Logs", "Sessions"];
+const RESET_TABS_ = ["Employees", "Salary_Slips", "Slip_Items", "Roster", "Events", "Activity_Logs", "Sessions"];
 
 function resetAllData() {
     const ui = SpreadsheetApp.getUi();
     const r = ui.prompt(
         "Reset all data",
-        "This permanently deletes every employee, every salary slip with its lines, the roster, and the activity log. " +
+        "This permanently deletes every employee, every salary slip with its lines, the roster and its events, and the activity log. " +
             "Everyone is logged out.\n\n" +
             "The slip PDFs in Salary_Slips go to Drive's bin, where they can be recovered for 30 days.\n\n" +
-            "Kept: the logins and their passwords, the kiosks, and everything in Settings (company, roles, salary rules). " +
+            "Kept: the admins' and managers' logins and their passwords, the kiosks, and everything in Settings (company, roles, salary rules). " +
+            "Salespeople's logins go with their employees. " +
             "Back_up is not touched.\n\n" +
             "A copy of this sheet as it is now is saved in Back_up first.\n\n" +
             "Type RESET to continue:",
@@ -57,6 +58,7 @@ function resetAllData() {
         return;
     }
     const lines = RESET_TABS_.filter((t) => res.cleared[t]).map((t) => "  " + t.replace(/_/g, " ") + ": " + res.cleared[t]);
+    if (res.cleared.salesLogins) lines.push("  Salespeople's logins: " + res.cleared.salesLogins);
     alert_(
         "All data cleared.\n\n" +
             (lines.length ? "Rows removed:\n" + lines.join("\n") + "\n\n" : "There was nothing to remove.\n\n") +
@@ -83,6 +85,7 @@ function resetAllData_() {
         const ended = logoutEveryone_();
         const n = {};
         RESET_TABS_.forEach((name) => {
+            if (!ss_().getSheetByName(name)) return; // a tab added in an update, before Setup has made it
             const t = readTable_(name);
             n[name] = t.rows.length;
             const last = t.sh.getLastRow();
@@ -90,6 +93,10 @@ function resetAllData_() {
             forgetTable_(name);
         });
         n.Sessions = ended; // that tab was already emptied by the logout above
+        // a salesperson's login is for one of the employees just removed
+        const sales = rows_("Users").filter((u) => u.role === "salesperson");
+        if (sales.length) emptyRows_("Users", sales.map((u) => u._r));
+        n.salesLogins = sales.length;
         log_({ user: { id: 0, name: "Sheet owner" } }, "RESET", "All", "", "All data cleared (logins and settings kept). Copy of the sheet from before: Back_up/" + backup);
         return n;
     });
@@ -490,7 +497,7 @@ function seedDemo() {
     seedRoster_(last, kiosk, ctx);
     alert_(
         "Demo data loaded: " + team.length + " employees, " + monthLabel_(before) + " finalized (PDFs are in Salary_Slips), " +
-            monthLabel_(last) + " left as drafts. One of the team is paid per event day. The roster is filled in for " + monthLabel_(last) + " and started for this month.\n\nThe email addresses are made up — change one to your own before trying Email.",
+            monthLabel_(last) + " left as drafts. One of the team is paid per event day. The roster is filled in for " + monthLabel_(last) + " and started for this month, with two events on the 7th.\n\nThe email addresses are made up — change one to your own before trying Email.",
     );
 }
 
@@ -523,5 +530,26 @@ function seedRoster_(last, kiosk, ctx) {
         apiSaveRoster_({ month, changes }, ctx);
     };
     fill(last, daysInMonth_(last));
-    fill(todayStr_().slice(0, 7), 14);
+    const now = todayStr_().slice(0, 7);
+    fill(now, 14);
+    // two events this month, both on the 7th: Ayesha (paid per event day, no kiosk) at each in turn, and
+    // Sameer at the expo after his full day at the kiosk
+    resetReqCache_();
+    const expo = apiSaveEvent_({ name: "Phoenix Expo", place: "Phoenix Marketcity, Viman Nagar", from: dateIn_(now, 6), to: dateIn_(now, 8), time: "11 AM – 10 PM" }, ctx).data.event.id;
+    resetReqCache_();
+    const wedding = apiSaveEvent_({ name: "Wedding Show", place: "Koregaon Park", from: dateIn_(now, 7), to: dateIn_(now, 7), time: "4 PM – 11 PM" }, ctx).data.event.id;
+    const ayesha = person[4].id;
+    resetReqCache_();
+    apiSaveRoster_(
+        {
+            month: now, ev: 2,
+            changes: [
+                { employee_id: ayesha, day: 6, v: "V" + expo, was: "" },
+                { employee_id: ayesha, day: 7, v: "V" + wedding, was: "" },
+                { employee_id: ayesha, day: 8, v: "V" + expo, was: "" },
+                { employee_id: person[2].id, day: 7, v: "F" + a + ",V" + expo, was: plan(2, 7) },
+            ],
+        },
+        ctx,
+    );
 }

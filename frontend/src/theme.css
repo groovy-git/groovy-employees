@@ -478,6 +478,9 @@ table.roster { width: 100%; border-collapse: separate; border-spacing: 0; table-
 /* not saved yet; changed by someone else meanwhile */
 .rc.edited::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--brown); }
 .rc.clash { outline: 2px solid var(--bad); outline-offset: -2px; }
+/* a salesperson's: changed since they last looked */
+.rc.changed::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 1.5px #fff; }
+.dot-new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); vertical-align: 1px; }
 .sw.rc-F, .sw.rc-M, .sw.rc-E, .sw.rc-O, .sw.rc-V, .sw.rc-blank { width: 26px; height: 20px; }
 .roster-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; color: var(--charcoal); }
 .week-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }

@@ -338,13 +338,14 @@ function apiEmployeeSlips_(p, ctx) {
 
 /**
  * Where a month's payroll has got to.
- * Someone paid per event day is only due a slip in a month they worked, so until they have one they
- * are "on call": listed, but not counted as a slip waiting to be started.
+ * Someone paid per event day is only due a slip in a month they worked: one with days at an event on the
+ * roster is waiting for theirs like anyone else; until then they are "on call": listed, but not counted
+ * as a slip waiting to be started. (frontend/src/lib/patch.js sums the same.)
  */
 function monthSummary_(month, rows) {
     const slips = rows.map((r) => r.slip).filter(Boolean);
     const finals = slips.filter((s) => s.status === "final");
-    const due = rows.filter((r) => r.slip || r.employee.pay_type !== "event").length;
+    const due = rows.filter((r) => r.slip || r.employee.pay_type !== "event" || r.employee.roster_event_days > 0).length;
     return {
         month, label: monthLabel_(month),
         employees: due,
@@ -357,7 +358,8 @@ function monthSummary_(month, rows) {
     };
 }
 
-// everyone on the payroll that month, each with their slip if one exists
+// everyone on the payroll that month, each with their slip if one exists. Someone paid per event day
+// without one has `roster_event_days`: their days at an event on the roster, which make them due one.
 function monthRows_(month) {
     const byEmp = {};
     rows_("Salary_Slips").forEach((s) => {
@@ -366,10 +368,17 @@ function monthRows_(month) {
     return rows_("Employees")
         .filter((e) => byEmp[e.id] || eligibleFor_(e, month))
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((e) => ({
-            employee: { id: e.id, emp_no: e.emp_no, name: e.name, designation: e.designation, location: e.location, email: e.email, base_salary: e.base_salary, status: e.status, pay_type: payTypeOf_(e), day_rate: e.day_rate || 0 },
-            slip: byEmp[e.id] ? slipBrief_(byEmp[e.id]) : null,
-        }));
+        .map((e) => {
+            const type = payTypeOf_(e);
+            const slip = byEmp[e.id];
+            return {
+                employee: {
+                    id: e.id, emp_no: e.emp_no, name: e.name, designation: e.designation, location: e.location, email: e.email, base_salary: e.base_salary, status: e.status, pay_type: type, day_rate: e.day_rate || 0,
+                    roster_event_days: type === "event" && !slip ? rosterEventDays_(e, month) : 0,
+                },
+                slip: slip ? slipBrief_(slip) : null,
+            };
+        });
 }
 
 function apiListMonth_(p, ctx) {
@@ -556,8 +565,9 @@ function apiSaveSlip_(p, ctx) {
 
 /**
  * A draft for everyone on a monthly salary who doesn't have a slip for that month yet, with their
- * recurring lines. Those paid per event day are left out: their slip is started by hand, in a month
- * they worked.
+ * recurring lines, and for everyone paid per event day who has days at an event on that month's roster
+ * (their event days from it). Others paid per event day are left out: their slip is started by hand, in
+ * a month they worked.
  */
 function apiPrepareMonth_(p, ctx) {
     const month = str_(p.month);
@@ -568,7 +578,7 @@ function apiPrepareMonth_(p, ctx) {
         rows_("Salary_Slips").forEach((s) => {
             if (s.month === month) have[s.employee_id] = true;
         });
-        const todo = rows_("Employees").filter((e) => !have[e.id] && payTypeOf_(e) !== "event" && eligibleFor_(e, month));
+        const todo = rows_("Employees").filter((e) => !have[e.id] && eligibleFor_(e, month) && (payTypeOf_(e) !== "event" || rosterEventDays_(e, month) > 0));
         let slipId = nextId_("Salary_Slips");
         let itemId = nextId_("Slip_Items");
         const slips = [];
@@ -587,7 +597,7 @@ function apiPrepareMonth_(p, ctx) {
         appendRows_("Slip_Items", items);
         if (slips.length) log_(ctx, "PREPARE", "Salary_Slips", month, slips.length + " draft slips for " + monthLabel_(month));
         return {
-            message: slips.length ? slips.length + (slips.length === 1 ? " draft" : " drafts") + " prepared for " + monthLabel_(month) : "Everyone on a monthly salary already has a slip for " + monthLabel_(month),
+            message: slips.length ? slips.length + (slips.length === 1 ? " draft" : " drafts") + " prepared for " + monthLabel_(month) : "Everyone due a slip already has one for " + monthLabel_(month),
             data: { created: slips.length },
         };
     });

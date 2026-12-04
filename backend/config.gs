@@ -14,8 +14,9 @@ const APP = {
 };
 
 // "owner" is an admin: everything, salaries included. "manager" makes the roster and sees nothing else.
+// "salesperson" is one employee (Users.employee_id), who sees only their own roster, slips and details.
 // What each may call is decided in api.gs, on the server, whatever the app shows.
-const ROLES = ["owner", "manager"];
+const ROLES = ["owner", "manager", "salesperson"];
 
 const SCHEMA = {
     Users: {
@@ -31,6 +32,7 @@ const SCHEMA = {
         otp_exp: "s",
         created_at: "d",
         updated_at: "d",
+        employee_id: "n", // a salesperson's login: whose it is. 0 for admins and managers
     },
     Sessions: {
         token: "s",
@@ -153,6 +155,19 @@ const SCHEMA = {
         updated_by: "n",
         updated_by_name: "s",
         updated_at: "d",
+    },
+    // events the salespeople go to, outside the kiosks: a roster date "V7" is a day at event 7
+    Events: {
+        id: "n",
+        name: "s",
+        place: "s",
+        from: "s", // yyyy-MM-dd, its first day
+        to: "s", // its last day
+        time: "s", // as typed, e.g. "11 AM – 10 PM"; may be blank
+        notes: "s",
+        created_at: "d",
+        updated_at: "d",
+        updated_by_name: "s",
     },
     Activity_Logs: {
         id: "n",

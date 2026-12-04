@@ -1,6 +1,6 @@
 import { api, ApiError } from "./api";
 import { cachedData, handOver, isLive, onItsWay, track } from "./cached";
-import { isAdmin, lastMonth, shiftMonth, thisMonth } from "./format";
+import { isAdmin, isSales, lastMonth, shiftMonth, thisMonth } from "./format";
 
 /**
  * Ask Google for several screens in one request.
@@ -18,10 +18,14 @@ export const READ = {
   employeeSlips: (id) => ({ key: "slips_of_" + id, action: "employeeSlips", payload: { employee_id: id } }),
   month: (m) => ({ key: "month_" + m, action: "listMonth", payload: { month: m } }),
   slip: (id) => ({ key: "slip_" + id, action: "getSlip", payload: { id } }),
-  roster: (m) => ({ key: "roster_" + m, action: "getRoster", payload: { month: m, ev: 1 } }), // ev: this app can read events
+  roster: (m) => ({ key: "roster_" + m, action: "getRoster", payload: { month: m, ev: 2 } }), // ev: this app can read events, with their names
   kiosks: () => ({ key: "kiosks", action: "listKiosks" }),
   users: () => ({ key: "users", action: "listUsers" }),
   logs: (q) => ({ key: "logs_" + (q || "all"), action: "listLogs", payload: { q, limit: 300 } }),
+  // a salesperson's own
+  myRoster: (m) => ({ key: "my_roster_" + m, action: "myRoster", payload: { month: m } }),
+  mySlips: () => ({ key: "my_slips", action: "mySlips" }),
+  myDetails: () => ({ key: "my_details", action: "myDetails" }),
 };
 
 const asRead = ({ action, payload, role }) => ({ action, payload: payload || {}, ...(role ? { role } : {}) });
@@ -91,9 +95,15 @@ const sparing = () => {
 };
 
 // the read behind the address being opened; null for a screen that has none
-function readFor(hash, admin) {
+function readFor(hash, user) {
+  const admin = isAdmin(user);
   const [page, arg] = String(hash || "").replace(/^#\/?/, "").split("?")[0].split("/");
   const month = /^\d{4}-\d{2}$/.test(arg || "") ? arg : null;
+  if (isSales(user)) {
+    if (page === "payslips") return READ.mySlips();
+    if (page === "details") return READ.myDetails();
+    return ["more", "account"].includes(page) ? null : READ.myRoster(page === "mine" && month ? month : thisMonth());
+  }
   if (page === "roster" || (!admin && page !== "more" && page !== "account")) return READ.roster(page === "roster" && month ? month : thisMonth());
   if (!admin) return null;
   if (page === "employees") return READ.employees();
@@ -106,7 +116,7 @@ function readFor(hash, admin) {
 
 /** The app is being opened by someone logged in: who they are and their screen, in one request. */
 export function loadOpening(user) {
-  const screen = readFor(window.location.hash, isAdmin(user));
+  const screen = readFor(window.location.hash, user);
   return loadTogether([{ action: "bootstrap" }, screen].filter(Boolean))[0];
 }
 
@@ -114,6 +124,8 @@ export function loadOpening(user) {
 export function loadTabs(user) {
   if (sparing() || !backendKnows) return;
   const now = thisMonth();
+  // a salesperson: this month and next, their slips and their details
+  if (isSales(user)) return void loadTogether([READ.myRoster(now), READ.myRoster(shiftMonth(now, 1)), READ.mySlips(), READ.myDetails()], true);
   const months = [now, shiftMonth(now, -1), shiftMonth(now, 1)].map(READ.roster);
   if (!isAdmin(user)) return void loadTogether(months, true);
   const pay = READ.month(lastMonth());
@@ -139,10 +151,10 @@ function changed(brief) {
   return ["status", "net_salary", "days_off", "unpaid_days", "event_days", "emailed_at", "pdf_url"].some((k) => (d.slip[k] || "") !== (brief[k] || ""));
 }
 
-/** The roster's months either side of the one on screen. */
-export function loadRosterAround(month) {
+/** The roster's months either side of the one on screen. `read`: READ.myRoster for a salesperson's own. */
+export function loadRosterAround(month, read = READ.roster) {
   if (sparing() || !backendKnows) return;
-  const want = [shiftMonth(month, -1), shiftMonth(month, 1)].filter((m) => !cachedData("roster_" + m)).map(READ.roster);
+  const want = [shiftMonth(month, -1), shiftMonth(month, 1)].map(read).filter((x) => !cachedData(x.key));
   if (want.length) loadTogether(want, true);
 }
 
@@ -150,7 +162,12 @@ export function loadRosterAround(month) {
 
 // the role isn't known until the server answers, so each kind of login's first screen is asked for
 export const loginReads = () => {
-  const list = [{ action: "bootstrap" }, { ...READ.dashboard(), role: "owner" }, { ...READ.roster(thisMonth()), role: "manager" }];
+  const list = [
+    { action: "bootstrap" },
+    { ...READ.dashboard(), role: "owner" },
+    { ...READ.roster(thisMonth()), role: "manager" },
+    { ...READ.myRoster(thisMonth()), role: "salesperson" },
+  ];
   return { list, reads: list.map(asRead) };
 };
 

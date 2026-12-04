@@ -6,7 +6,11 @@
  */
 
 const A_ = ["owner"]; // admins only: everything that shows or changes pay, people, settings or logins
-const R_ = ["owner", "manager"]; // the roster, and what any login needs. Nothing on this list returns pay.
+const R_ = ["owner", "manager"]; // the roster as a whole. Nothing on this list returns pay.
+const ANY_ = ["owner", "manager", "salesperson"]; // what any login needs: who they are, logging out, their password
+// a salesperson: only their own things, and the employee is always the one their login belongs to.
+// Never put them on R_: getRoster has everyone's dates and paid offs.
+const S_ = ["salesperson"];
 
 // built lazily: Apps Script evaluates files in load order, so top-level code
 // must not reference functions from other files
@@ -21,12 +25,19 @@ function actions_() {
     resetPassword: { fn: apiResetPassword_, public: true },
 
     // session
-    bootstrap: { fn: apiBootstrap_, roles: R_ },
-    me: { fn: apiMe_, roles: R_ },
-    logout: { fn: apiLogout_, roles: R_ },
-    changePassword: { fn: apiChangePassword_, roles: R_ },
+    bootstrap: { fn: apiBootstrap_, roles: ANY_ },
+    me: { fn: apiMe_, roles: ANY_ },
+    logout: { fn: apiLogout_, roles: ANY_ },
+    changePassword: { fn: apiChangePassword_, roles: ANY_ },
     dashboard: { fn: apiDashboard_, roles: A_ },
-    load: { fn: apiLoad_, roles: R_ }, // several reads at once; each is checked against its own roles
+    load: { fn: apiLoad_, roles: ANY_ }, // several reads at once; each is checked against its own roles
+
+    // a salesperson's own
+    myRoster: { fn: apiMyRoster_, roles: S_ },
+    mySlips: { fn: apiMySlips_, roles: S_ },
+    mySlip: { fn: apiMySlip_, roles: S_ },
+    mySlipPdf: { fn: apiMySlipPdf_, roles: S_ },
+    myDetails: { fn: apiMyDetails_, roles: S_ },
 
     // employees
     listEmployees: { fn: apiListEmployees_, roles: A_ },
@@ -38,6 +49,8 @@ function actions_() {
     getRoster: { fn: apiGetRoster_, roles: R_ },
     saveRoster: { fn: apiSaveRoster_, roles: R_ },
     setRosterOffs: { fn: apiSetRosterOffs_, roles: A_ }, // how many offs are paid is pay
+    saveEvent: { fn: apiSaveEvent_, roles: R_ }, // an event has no pay in it
+    deleteEvent: { fn: apiDeleteEvent_, roles: R_ },
     listKiosks: { fn: apiListKiosks_, roles: A_ },
     saveKiosk: { fn: apiSaveKiosk_, roles: A_ },
     toggleKiosk: { fn: apiToggleKiosk_, roles: A_ },
@@ -83,6 +96,7 @@ function doPost(e) {
 const READ_ACTIONS_ = {
     bootstrap: 1, me: 1, ping: 1, dashboard: 1, listEmployees: 1, listMonth: 1, getSlip: 1, employeeSlips: 1,
     listUsers: 1, getSettings: 1, listLogs: 1, getRoster: 1, listKiosks: 1, load: 1,
+    myRoster: 1, mySlips: 1, mySlip: 1, mySlipPdf: 1, myDetails: 1,
 };
 
 /**

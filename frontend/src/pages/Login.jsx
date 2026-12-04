@@ -91,7 +91,9 @@ function ForgotSheet({ open, onClose, defaultEmail, toast }) {
         >
           {/* conditional on purpose: the server never says whether an address is registered, so this
               must not promise a code that a typo will never receive */}
-          <p className="muted small" style={{ marginTop: 0 }}>We'll send a 6-digit code if this email belongs to an admin login.</p>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            We'll send a 6-digit code if this email belongs to an admin or manager login. <b>Salespeople:</b> ask an admin for a new password.
+          </p>
           <Field label="Email" error={err}>
             <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
           </Field>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, CopyPlus, Plus, Share2, Store, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, CopyPlus, Pencil, Plus, Share2, Store, UserPlus, Users } from "lucide-react";
 import { useApp } from "../store";
 import { api } from "../lib/api";
 import { useCachedFetch } from "../lib/cached";
@@ -8,18 +8,20 @@ import { runBusy } from "../lib/busy";
 import { navigate } from "../lib/router";
 import { fmtDateTime, isAdmin, monthLabel, plural, shiftMonth, thisMonth, validMonth } from "../lib/format";
 import {
-  SHIFTS, copyFrom, coverage, dayAt, editList, halves, loadEdits, monthDates, offsUsed, otherUnsaved, othersAt, overlap, overlapWords, parseDay,
-  putEdit, rebaseEdits, shiftHours, shiftOf, shortNames, storeEdits,
+  SHIFTS, copyFrom, coverage, dateIn, dayAt, editList, eventCodes, eventDates, eventDays, eventIdOf, eventOnly, eventsOn, halves, kioskCodes, loadEdits, monthDates,
+  offsUsed, otherUnsaved, othersAt, overlap, overlapWords, parseDay, peopleAt, putEdit, rebaseEdits, shiftHours, shiftOf, shortNames, storeEdits,
 } from "../lib/roster";
 import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import RosterPerson from "../components/RosterPerson";
-import { CellSheet, PersonSheet, ShareSheet } from "../components/RosterSheets";
+import { CellSheet, EventCellSheet, EventDaySheet, EventPersonSheet, EventSheet, PersonSheet, ShareSheet } from "../components/RosterSheets";
 import { Chips, Empty, Seg, Sheet, SkeletonList, useConfirm } from "../components/ui";
 
-// what was last looked at on this device: the kiosk, the person, and which of the two ways
+// what was last looked at on this device: the kiosk, the person, the event, and which of the three ways
 const KIOSK_KEY = "ge_roster_kiosk";
 const WHO_KEY = "ge_roster_person";
+const EVENT_KEY = "ge_roster_event";
 const VIEW_KEY = "ge_roster_view";
+const VIEWS = ["kiosk", "event", "person"];
 const recall = (key) => {
   try {
     return localStorage.getItem(key) || "";
@@ -51,11 +53,18 @@ function RosterMonth({ month }) {
     if (fresh && !loading) loadRosterAround(month); // the months either side, for the arrows
   }, [fresh, loading, month]);
   const [edits, setEdits] = useState(() => loadEdits(month));
-  const [view, setView] = useState(() => (recall(VIEW_KEY) === "person" ? "person" : "kiosk"));
+  const [view, setView] = useState(() => (VIEWS.includes(recall(VIEW_KEY)) ? recall(VIEW_KEY) : "kiosk"));
   const [kioskId, setKioskId] = useState(() => Number(recall(KIOSK_KEY)) || 0);
   const [whoId, setWhoId] = useState(() => Number(recall(WHO_KEY)) || 0);
+  const [eventId, setEventId] = useState(() => Number(recall(EVENT_KEY)) || 0);
   const [cover, setCover] = useState({}); // kiosk id → people added to its grid who have no shift there yet
+  const [evCover, setEvCover] = useState({}); // event id → people added to its grid who aren't at it yet
   const [cell, setCell] = useState(null); // { person, d, kioskId } being changed
+  const [evDay, setEvDay] = useState(null); // { person, d }: a date of someone paid per event day
+  const [evCell, setEvCell] = useState(null); // { person, d }: a date at the event on screen
+  const [evPersonId, setEvPersonId] = useState(null); // whose dates at the event on screen are being filled
+  const [evEdit, setEvEdit] = useState(null); // { event }: an event being added (null) or changed
+  const [evAdding, setEvAdding] = useState(false);
   const [personId, setPersonId] = useState(null); // whose many dates are being filled
   const [fillAt, setFillAt] = useState(0); // …and at which kiosk, from a person's own month
   const [mobiles, setMobiles] = useState(null); // an admin's, fetched when first needed
@@ -136,7 +145,15 @@ function RosterMonth({ month }) {
     setKioskId(id);
     remember(KIOSK_KEY, id);
   };
+  const events = data.events || [];
+  const evCodes = eventCodes(events);
+  const evNow = events.find((x) => x.id === eventId) || events[0] || null;
+  const chooseEvent = (id) => {
+    setEventId(id);
+    remember(EVENT_KEY, id);
+  };
   const byPerson = view === "person";
+  const byEvent = view === "event";
   const who = data.people.find((p) => p.id === whoId) || data.people[0] || null;
   const chooseView = (v) => {
     setView(v);
@@ -170,7 +187,7 @@ function RosterMonth({ month }) {
   const others = data.people.filter((p) => p.kiosk_id !== kiosk.id && (worksHere(p) || added.includes(p.id)));
   const people = [...own, ...others];
   const names = shortNames(people);
-  const canCover = data.people.filter((p) => !people.includes(p));
+  const canCover = data.people.filter((p) => !people.includes(p) && !eventOnly(p)); // those with no kiosk work only at events
 
   // days off so far (a day at an event is one), and the dates past the paid ones, as the slip counts them
   const offsOf = (p) => offsUsed(dates.filter(({ d }) => employed(p, d)).map(({ d }) => ({ d, v: valueOf(p, d) })), p.offs);
@@ -198,11 +215,61 @@ function RosterMonth({ month }) {
   };
   const setDay = (p, d, v) => setEdits((cur) => putEdit(cur, p, d, v));
   const setMany = (changes) => setEdits((cur) => changes.reduce((acc, c) => putEdit(acc, c.person, c.d, c.v), cur));
+  const kioskObj = (p, d) => data.kiosks.find((k) => k.id === kioskFor(p, d));
+
+  // the event on screen: its dates this month, and its people — those paid per event day, then anyone at
+  // it on one of those dates or just added
+  const evDates = evNow ? eventDates(evNow, month, dates) : [];
+  const onEvDates = (p) => evDates.some(({ d }) => employed(p, d));
+  const atEvNow = (p) => evDates.some(({ d }) => eventIdOf(valueOf(p, d)) === evNow.id);
+  const evAdded = (evNow && evCover[evNow.id]) || [];
+  const evStaff = evNow ? data.people.filter((p) => p.offs === null && onEvDates(p)) : [];
+  const evPeople = evNow ? [...evStaff, ...data.people.filter((p) => !evStaff.includes(p) && (atEvNow(p) || evAdded.includes(p.id)))] : [];
+  const evNames = shortNames(evPeople);
+  const evCanAdd = evNow ? data.people.filter((p) => !evPeople.includes(p) && onEvDates(p)) : [];
+  const hereOn = (d) => evPeople.filter((p) => eventIdOf(valueOf(p, d)) === evNow.id).length;
+  const evNobody = evDates.filter(({ d }) => !hereOn(d)).length;
+  const evHere = evPeople.filter(atEvNow).length;
+  const kCodes = kioskCodes(data.kiosks);
+
+  const saveEvent = async (f) => {
+    if (!fresh) return toast("Still updating. Try again in a moment.", "warn");
+    setBusy(true);
+    try {
+      const r = await runBusy(f.id ? "Saving the event…" : "Adding the event…", () => api("saveEvent", { ...f, month, ev: 2 }));
+      replace(r.data.roster);
+      setEvEdit(null);
+      const x = r.data.event;
+      if (r.data.roster.events.some((e) => e.id === x.id)) {
+        chooseEvent(x.id);
+        toast(r.message, "success");
+      } else toast(`${x.name} is on ${eventDays(x)}. Open that month to choose who goes.`, "success", 5000);
+    } catch (ex) {
+      toast(ex.message, "error", 5000);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteEvent = async (x) => {
+    if (!(await confirm({ title: `Delete ${x.name}?`, text: "Only an event nobody is at can be deleted.", okText: "Delete", danger: true }))) return;
+    setBusy(true);
+    try {
+      const r = await runBusy("Deleting the event…", () => api("deleteEvent", { id: x.id, month, ev: 2 }));
+      replace(r.data.roster);
+      setEvEdit(null);
+      toast(r.message, "success");
+    } catch (ex) {
+      toast(ex.message, "error", 6000);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const save = async () => {
     setBusy(true);
     try {
-      const r = await runBusy("Saving the roster…", () => api("saveRoster", { month, ev: 1, changes: list.map(({ employee_id, day, v, was }) => ({ employee_id, day, v, was })) }));
+      const r = await runBusy("Saving the roster…", () => api("saveRoster", { month, ev: 2, changes: list.map(({ employee_id, day, v, was }) => ({ employee_id, day, v, was })) }));
       setEdits({});
       replace(r.data);
       toast(r.message, "success");
@@ -223,7 +290,7 @@ function RosterMonth({ month }) {
   const copyLast = async (list) => {
     const prev = shiftMonth(month, -1);
     try {
-      const before = (await runBusy("Reading last month…", () => api("getRoster", { month: prev, ev: 1 }))).data;
+      const before = (await runBusy("Reading last month…", () => api("getRoster", { month: prev, ev: 2 }))).data;
       const open = new Set(data.kiosks.filter((k) => k.active).map((k) => k.id));
       const changes = [];
       list.forEach((p) => {
@@ -248,7 +315,7 @@ function RosterMonth({ month }) {
   const saveOffs = async (p, value) => {
     if (!fresh) return toast("Still updating. Try again in a moment.", "warn"); // one more than an old number would be wrong
     try {
-      const r = await runBusy("Saving offs…", () => api("setRosterOffs", { month, ev: 1, employee_id: p.id, offs: value }));
+      const r = await runBusy("Saving offs…", () => api("setRosterOffs", { month, ev: 2, employee_id: p.id, offs: value }));
       replace(r.data);
       toast(r.message, "success");
     } catch (ex) {
@@ -268,11 +335,12 @@ function RosterMonth({ month }) {
   const openShare = (what) => {
     if (dirty) return toast("Save the roster first, so what you share is what is saved.", "warn", 3500);
     if (!fresh) return toast(loading ? "Still updating. Try again in a moment." : "Couldn't update, so this may be old. Try again first.", "warn", 3500);
-    if (what !== "kiosk") loadMobiles();
+    if (what !== "kiosk" && what !== "event") loadMobiles();
     setShare(what);
   };
 
   const person = personId && data.people.find((p) => p.id === personId);
+  const evPerson = evPersonId && data.people.find((p) => p.id === evPersonId);
   const cellKiosk = (cell && cell.kioskId && data.kiosks.find((k) => k.id === cell.kioskId)) || kiosk;
   const unsaved = otherUnsaved(month);
 
@@ -280,12 +348,12 @@ function RosterMonth({ month }) {
     <>
       <TopBar
         title="Roster"
-        sub={byPerson ? who && who.name : kiosk.name}
+        sub={byPerson ? who && who.name : byEvent ? (evNow ? evNow.name : "Events") : kiosk.name}
         right={
           <>
             {loading && <Updating />}
-            {(byPerson ? who : people.length > 0) && (
-              <button className="icon-btn" onClick={() => openShare(byPerson ? who.id : "kiosk")} aria-label="Share this month">
+            {(byPerson ? who : byEvent ? evNow && evPeople.length > 0 : people.length > 0) && (
+              <button className="icon-btn" onClick={() => openShare(byPerson ? who.id : byEvent ? "event" : "kiosk")} aria-label={byEvent ? "Share this event" : "Share this month"}>
                 <Share2 size={20} />
               </button>
             )}
@@ -301,11 +369,12 @@ function RosterMonth({ month }) {
             onChange={chooseView}
             options={[
               { value: "kiosk", label: "By kiosk" },
+              { value: "event", label: "By event" },
               { value: "person", label: "By person" },
             ]}
           />
         </div>
-        {!byPerson && data.kiosks.length > 1 && (
+        {view === "kiosk" && data.kiosks.length > 1 && (
           <div className="mt">
             <Chips value={kiosk.id} onChange={chooseKiosk} options={data.kiosks.map((k) => ({ value: k.id, label: k.name + (k.active ? "" : " (closed)") }))} />
           </div>
@@ -327,6 +396,7 @@ function RosterMonth({ month }) {
             month={month}
             today={data.today}
             kiosks={data.kiosks}
+            events={events}
             valueOf={valueOf}
             editOf={editOf}
             employed={employed}
@@ -335,7 +405,7 @@ function RosterMonth({ month }) {
             dirty={dirty}
             loading={!fresh}
             onWho={chooseWho}
-            onDay={(d) => setCell({ person: who, d, kioskId: kioskFor(who, d) })}
+            onDay={(d) => (eventOnly(who) ? setEvDay({ person: who, d }) : setCell({ person: who, d, kioskId: kioskFor(who, d) }))}
             onFill={() => {
               setFillAt(kioskFor(who));
               setPersonId(who.id);
@@ -344,6 +414,133 @@ function RosterMonth({ month }) {
             onShare={() => openShare(who.id)}
             onOffs={(value) => saveOffs(who, value)}
           />
+        ) : byEvent ? (
+          <>
+            {events.length > 0 && (
+              <div className="mt">
+                <Chips value={evNow.id} onChange={chooseEvent} options={events.map((x) => ({ value: x.id, label: `${x.name} · ${eventDays(x)}` }))} />
+              </div>
+            )}
+            {!evNow ? (
+              <Empty
+                icon={CalendarDays}
+                title={`No events in ${monthLabel(month)}`}
+                text="Add an event with its place and dates, then choose who goes."
+                action={
+                  <button className="btn" onClick={() => setEvEdit({ event: null })}>
+                    <CalendarPlus size={18} /> Add an event
+                  </button>
+                }
+              />
+            ) : (
+              <>
+                <div className="card mt">
+                  <div className="row between" style={{ gap: 8, alignItems: "flex-start" }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="bold">{evNow.name}</div>
+                      <div className="small muted">{[evNow.place, eventDays(evNow), evNow.time].filter(Boolean).join(" · ")}</div>
+                      {evNow.notes && <div className="small" style={{ marginTop: 4 }}>{evNow.notes}</div>}
+                    </div>
+                    <button className="icon-btn soft sm" onClick={() => setEvEdit({ event: evNow })} aria-label={`Change ${evNow.name}`}>
+                      <Pencil size={16} />
+                    </button>
+                  </div>
+                </div>
+                <div className="row wrap mt" style={{ gap: 8 }}>
+                  <button className="btn secondary small" onClick={() => setEvEdit({ event: null })}>
+                    <CalendarPlus size={16} /> Add an event
+                  </button>
+                  {evCanAdd.length > 0 && (
+                    <button className="btn secondary small" onClick={() => setEvAdding(true)}>
+                      <UserPlus size={16} /> Add someone
+                    </button>
+                  )}
+                </div>
+                {evPeople.length === 0 ? (
+                  <div className="small muted mt">
+                    Nobody to put here yet. Those paid per event day are listed by themselves; add someone from a kiosk with Add someone.
+                  </div>
+                ) : (
+                  <>
+                    <div className="small mt">
+                      {evNobody > 0 && evNobody < evDates.length && (
+                        <div className="bad-text bold">
+                          <AlertTriangle size={14} style={{ verticalAlign: "-2px" }} /> {plural("date", evNobody)} with nobody
+                        </div>
+                      )}
+                      <div className="muted">
+                        {evNobody === evDates.length ? "Nobody here yet. Tap a name to put them on every date, or a box for one date." : `${evHere === 1 ? "1 person" : evHere + " people"} at ${evNow.name}`}
+                      </div>
+                    </div>
+                    <div className={"roster-wrap" + (evPeople.length > 4 ? " wide" : "")}>
+                      <table className="roster" aria-label={`${evNow.name}, ${monthLabel(month)}`}>
+                        <thead>
+                          <tr>
+                            <th className="rd" />
+                            {evPeople.map((p, i) => {
+                              const o = p.offs === null ? null : offsOf(p);
+                              return (
+                                <th key={p.id} className="rp">
+                                  <button onClick={() => setEvPersonId(p.id)} aria-label={`${p.name}: put at ${evNow.name} on many dates`}>
+                                    <span className="ellipsis">{evNames[i]}</span>
+                                    <small className={o && o.used > p.offs ? "bad-text" : ""}>{o ? `Off ${halves(o.used)} of ${halves(p.offs)}` : "Event pay"}</small>
+                                  </button>
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {evDates.map(({ d, wd, dow }) => {
+                            const today = data.today === dateIn(month, d);
+                            return (
+                              <tr key={d} className={(today ? "today" : "") + (dow === 0 ? " sun" : "")}>
+                                <th className="rd" scope="row">
+                                  <span>
+                                    {wd} <b>{d}</b>
+                                  </span>
+                                  {!hereOn(d) && <small>Nobody</small>}
+                                </th>
+                                {evPeople.map((p) => (
+                                  <td key={p.id}>
+                                    <EventCell
+                                      p={p}
+                                      d={d}
+                                      v={valueOf(p, d)}
+                                      edit={editOf(p, d)}
+                                      employed={employed(p, d)}
+                                      event={evNow}
+                                      evCodes={evCodes}
+                                      codes={kCodes}
+                                      onTap={() => setEvCell({ person: p, d })}
+                                    />
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="roster-legend small">
+                      <span>
+                        <span className="sw rc-V" /> At {evNow.name}
+                      </span>
+                      <span>
+                        <span className="sw rc-O" /> Off
+                      </span>
+                      <span>
+                        <span className="sw rc-away" /> Elsewhere
+                      </span>
+                    </div>
+                  </>
+                )}
+                <div className="tiny muted center mt">
+                  Someone from a kiosk can be here instead of the kiosk (a day off there), or after a full day there (no day off). Either way, event pay.
+                </div>
+              </>
+            )}
+          </>
         ) : people.length === 0 ? (
           <Empty
             icon={Users}
@@ -416,6 +613,7 @@ function RosterMonth({ month }) {
                               employed={employed(p, d)}
                               kiosk={kiosk}
                               kiosks={data.kiosks}
+                              evCodes={evCodes}
                               onTap={() => setCell({ person: p, d })}
                             />
                           </td>
@@ -441,7 +639,7 @@ function RosterMonth({ month }) {
               </span>
             </div>
             <div className="tiny muted center mt">
-              A half shift counts as half a day off, an event as a day off with event pay.
+              A half shift counts as half a day off, an event instead of the kiosk as a day off with event pay. A full day and an event is event pay, no day off.
               {data.updated_at ? ` Last saved by ${data.updated_by}, ${fmtDateTime(data.updated_at)}.` : ""}
             </div>
           </>
@@ -469,6 +667,8 @@ function RosterMonth({ month }) {
           saved={savedOf(cell.person, cell.d)}
           kiosk={cellKiosk}
           kiosks={data.kiosks}
+          events={eventsOn(events, month, cell.d)}
+          allEvents={events}
           used={offsOf(cell.person).used}
           others={cell.kioskId ? othersAt(data.people, cell.person, cell.d, cellKiosk.id, valueOf) : null}
           onKiosk={cell.kioskId ? (id) => setCell({ ...cell, kioskId: id }) : null}
@@ -533,6 +733,103 @@ function RosterMonth({ month }) {
           </div>
         </Sheet>
       )}
+      {evDay && (
+        <EventDaySheet
+          {...evDay}
+          month={month}
+          wd={dates[evDay.d - 1].wd}
+          v={valueOf(evDay.person, evDay.d)}
+          edit={editOf(evDay.person, evDay.d)}
+          saved={savedOf(evDay.person, evDay.d)}
+          kiosks={data.kiosks}
+          events={eventsOn(events, month, evDay.d)}
+          allEvents={events}
+          onClose={() => setEvDay(null)}
+          onPick={(v) => {
+            setDay(evDay.person, evDay.d, v);
+            setEvDay(null);
+          }}
+        />
+      )}
+      {evCell && evNow && (
+        <EventCellSheet
+          {...evCell}
+          month={month}
+          wd={dates[evCell.d - 1].wd}
+          v={valueOf(evCell.person, evCell.d)}
+          edit={editOf(evCell.person, evCell.d)}
+          saved={savedOf(evCell.person, evCell.d)}
+          event={evNow}
+          kiosk={kioskObj(evCell.person, evCell.d)}
+          kiosks={data.kiosks}
+          used={offsOf(evCell.person).used}
+          allEvents={events}
+          onClose={() => setEvCell(null)}
+          onPick={(v) => {
+            setDay(evCell.person, evCell.d, v);
+            setEvCell(null);
+          }}
+        />
+      )}
+      {evPerson && evNow && (
+        <EventPersonSheet
+          p={evPerson}
+          event={evNow}
+          month={month}
+          dates={dates}
+          kioskFor={kioskObj}
+          valueOf={valueOf}
+          employed={employed}
+          onOpen={() => {
+            setEvPersonId(null);
+            openMonth(evPerson.id);
+          }}
+          onClose={() => setEvPersonId(null)}
+          onFill={(changes) => {
+            setMany(changes);
+            setEvPersonId(null);
+          }}
+        />
+      )}
+      {evEdit && (
+        <EventSheet
+          event={evEdit.event}
+          day={data.today.slice(0, 7) === month ? data.today : dateIn(month, 1)}
+          busy={busy}
+          onClose={() => setEvEdit(null)}
+          onSave={saveEvent}
+          onDelete={() => deleteEvent(evEdit.event)}
+        />
+      )}
+      {evAdding && evNow && (
+        <Sheet open onClose={() => setEvAdding(false)} title={`Add someone at ${evNow.name}`}>
+          <p className="small muted" style={{ marginTop: 0 }}>They get a column here, so you can put them at the event. Their kiosk keeps them too.</p>
+          <div className="list">
+            {evCanAdd.map((p) => {
+              const home = data.kiosks.find((k) => k.id === p.kiosk_id);
+              return (
+                <button
+                  key={p.id}
+                  className="list-item"
+                  onClick={() => {
+                    setEvCover({ ...evCover, [evNow.id]: [...evAdded, p.id] });
+                    setEvAdding(false);
+                  }}
+                >
+                  <div className="grow">
+                    <div className="title">{p.name}</div>
+                    <div className="sub">
+                      Emp No. {p.emp_no}
+                      {home ? ` · ${home.name}` : ""}
+                    </div>
+                  </div>
+                  <Plus size={18} color="var(--brown)" />
+                </button>
+              );
+            })}
+          </div>
+        </Sheet>
+      )}
       {share && (
         <ShareSheet
           key={share}
@@ -540,8 +837,9 @@ function RosterMonth({ month }) {
           data={data}
           month={month}
           kiosk={kiosk}
+          event={evNow}
           people={people}
-          order={byPerson ? data.people : people}
+          order={byPerson ? data.people : byEvent && evNow ? peopleAt(evNow, data.people, dates, month, valueOf) : people}
           admin={admin}
           mobiles={mobiles}
           onNext={openShare}
@@ -555,13 +853,14 @@ function RosterMonth({ month }) {
 
 /* ---------- one box of the grid ---------- */
 
-function Cell({ p, d, v, edit, over, employed, kiosk, kiosks, onTap }) {
+function Cell({ p, d, v, edit, over, employed, kiosk, kiosks, evCodes, onTap }) {
   if (!employed) return <div className="rc rc-out" title="Not employed" />;
   const at = dayAt(v, kiosk.id);
   const away = at.away[0];
   const awayName = away ? (kiosks.find((k) => k.id === away.kiosk) || { name: "another kiosk" }).name : "";
   const event = at.event && !at.here && !away;
-  const main = at.blank ? "" : at.off ? "Off" : event ? "Event" : at.here ? shiftOf(at.here).label : shiftOf(away.shift).label + (at.away[1] ? " +" : "");
+  const evCode = (at.eventId && evCodes[at.eventId]) || "";
+  const main = at.blank ? "" : at.off ? "Off" : event ? evCode || "Event" : at.here ? shiftOf(at.here).label : shiftOf(away.shift).label + (at.away[1] ? " +" : "");
   const tone = at.blank ? "blank" : at.off ? "O" : event ? "V" : at.here || "away";
   const both = overlap(v, kiosks);
   return (
@@ -579,8 +878,35 @@ function Cell({ p, d, v, edit, over, employed, kiosk, kiosks, onTap }) {
           {awayName}
         </small>
       )}
-      {at.event && !event && <small>+ event</small>}
+      {at.event && !event && <small className="ellipsis">+ {evCode || "event"}</small>}
       {over && <small>unpaid</small>}
+    </button>
+  );
+}
+
+/* ---------- one box of an event's grid: here, or what they do instead ---------- */
+
+function EventCell({ p, d, v, edit, employed, event: x, evCodes, codes, onTap }) {
+  if (!employed) return <div className="rc rc-out" title="Not employed" />;
+  const day = parseDay(v);
+  const here = !!day && day.eventId === x.id;
+  const shifts = day ? day.parts : [];
+  const shiftShort = shifts.length === 2 ? "M+E" : shifts.length ? shiftOf(shifts[0].shift).short : "";
+  const where = shifts.map((s) => codes[s.kiosk] || "?").join("/");
+  const otherEvent = !!day && day.event && !here ? (day.eventId && evCodes[day.eventId]) || "Event" : "";
+  const main = !day ? "" : here ? "Here" : day.off ? "Off" : otherEvent || shiftShort;
+  const tone = !day ? "blank" : here ? "V" : day.off ? "O" : "away";
+  const below = shifts.length ? (here ? `+ ${shiftShort} ${where}` : otherEvent ? `+ ${shiftShort}` : where) : "";
+  const words = !day ? "not here" : here ? `at ${x.name}${shifts.length ? `, and ${shiftShort} at a kiosk` : ""}` : day.off ? "off" : otherEvent ? `at another event (${otherEvent})` : `${shiftShort} at a kiosk`;
+  return (
+    <button
+      type="button"
+      className={`rc rc-${tone}` + (edit ? " edited" : "") + (edit && edit.clash ? " clash" : "")}
+      onClick={onTap}
+      aria-label={`${p.name}, ${d}: ${words}${edit ? ", not saved" : ""}`}
+    >
+      {main || <Plus size={14} />}
+      {below && <small className="ellipsis">{below}</small>}
     </button>
   );
 }

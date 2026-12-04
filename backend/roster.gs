@@ -7,12 +7,19 @@
  *   "M1,E2"  both, at different kiosks — a full day's work
  *   "O"      off
  *   "V"      at an event instead of the kiosk; "M1,V" and "E1,V" half the day at the kiosk, and an event
+ *   "F1,V"   the full day at kiosk 1, and an event as well
+ *   "V7"     at event 7 (events.gs): every "V" can say which event, "M1,V7", "F1,V7". A plain "V" is an
+ *            event not named, as every event was before events had names.
  * A date that isn't there hasn't been filled in.
  *
+ * Who is on it: everyone with a kiosk on their profile, and everyone paid per event day (no kiosk needed;
+ * a date of theirs is an event or nothing).
+ *
  * What it means for pay: an off is a day off, and a half shift on its own is half a day off. An event
- * instead of the kiosk is a day off there (half a day off with a half shift) and an event day. Everything
- * else is a day worked, whatever the kiosk's hours. The salary slip takes its days off and its event days
- * from here.
+ * instead of the kiosk is a day off there (half a day off with a half shift) and an event day. An event
+ * after a full day at one kiosk is an event day and no day off. Everything else is a day worked, whatever
+ * the kiosk's hours. Which event it was never changes the pay. The salary slip takes its days off and its
+ * event days from here; someone paid per event day, their event days.
  *
  * Managers read and write the roster, so nothing in this file that they can call returns pay, phone
  * numbers, addresses or dates of birth.
@@ -20,13 +27,18 @@
 
 /* ---------- one date (pure: no sheet) ---------- */
 
-/** "M1,E2" → { off: false, event: false, parts: [{ shift: "M", kiosk: 1 }, …] }; null when it isn't a roster date. */
+/**
+ * "M1,E2" → { off: false, event: false, eventId: 0, parts: [{ shift: "M", kiosk: 1 }, …] }; "M1,V7" has
+ * event: true, eventId: 7. null when it isn't a roster date.
+ */
 function parseDay_(v) {
     const s = str_(v);
-    if (s === "O") return { off: true, event: false, parts: [] };
+    if (s === "O") return { off: true, event: false, eventId: 0, parts: [] };
     const parts = [];
     const tokens = s.split(",");
-    const event = tokens[tokens.length - 1] === "V";
+    const ev = /^V([1-9]\d*)?$/.exec(tokens[tokens.length - 1]);
+    const event = !!ev;
+    const eventId = ev && ev[1] ? Number(ev[1]) : 0;
     if (event) tokens.pop();
     for (let i = 0; i < tokens.length; i++) {
         const m = /^([FME])([1-9]\d*)$/.exec(tokens[i]);
@@ -35,8 +47,18 @@ function parseDay_(v) {
     }
     if (parts.length > 2) return null;
     if (parts.length === 2 && (parts[0].shift === "F" || parts[1].shift === "F" || parts[0].shift === parts[1].shift)) return null;
-    if (event && (parts.length > 1 || (parts.length && parts[0].shift === "F"))) return null; // a full day leaves no room for one
-    return { off: false, event, parts };
+    if (event && parts.length > 1) return null; // a day split between two kiosks has no event
+    return { off: false, event, eventId, parts };
+}
+
+// "M1,V7" → "M1,V": the date as an app from before events had names reads it
+function unnamed_(v) {
+    return str_(v).replace(/(^|,)V\d+$/, "$1V");
+}
+
+// the same date at another event, or none: withEvent_("M1,V", 7) → "M1,V7"; it must have one already
+function withEvent_(v, id) {
+    return str_(v).replace(/(^|,)V\d*$/, "$1V" + (id || ""));
 }
 
 /**
@@ -53,11 +75,13 @@ function cleanDay_(v) {
         const e = d.parts.filter((x) => x.shift === "E")[0];
         return m.kiosk === e.kiosk ? "F" + m.kiosk : "M" + m.kiosk + ",E" + e.kiosk;
     }
-    if (!d.parts.length) return "V";
-    return d.parts[0].shift + d.parts[0].kiosk + (d.event ? ",V" : "");
+    const ev = "V" + (d.eventId || "");
+    if (!d.parts.length) return ev;
+    return d.parts[0].shift + d.parts[0].kiosk + (d.event ? "," + ev : "");
 }
 
 // how much of a day off at the kiosk this is: 1, 0.5 (one half shift, with or without an event) or 0
+// (a full day, with or without an event)
 function dayOff_(v) {
     const d = parseDay_(v);
     if (!d) return 0;
@@ -133,26 +157,32 @@ function daysInSpan_(days, span) {
 }
 
 /**
- * A month of the roster: the kiosks, and everyone who is on it — a kiosk on their profile, or shifts
- * already there. Only what the roster needs; see the note at the top about pay.
+ * A month of the roster: the kiosks, the events, and everyone who is on it — a kiosk on their profile,
+ * paid per event day, or shifts already there. Only what the roster needs; see the note at the top about
+ * pay.
  *
- * `ev`: the app knows about events. One from before them can't read "V", so it is sent what the date is
- * at the kiosk: off, or the half shift. If it changes that date, the save is refused as a conflict.
+ * `ev` is what the app can read. 2: events with names — it gets the events and "V7". 1: events, not their
+ * names — "V7" is sent as "V", and a date it saves keeps its event (apiSaveRoster_). Nothing: from before
+ * events — it is sent what the date is at the kiosk: off, or the half shift; if it changes that date, the
+ * save is refused as a conflict. Only an app that can name events is sent the people paid per event day
+ * who have nothing on the roster yet.
  */
 function rosterData_(month, ev) {
+    const level = Number(ev) || 0;
     const rows = {};
     rows_("Roster").forEach((r) => {
         if (r.month === month) rows[r.employee_id] = r;
     });
     const used = {};
     const people = rows_("Employees")
-        .filter((e) => eligibleFor_(e, month) && (e.kiosk_id || (rows[e.id] && Object.keys(rows[e.id].days || {}).length)))
+        .filter((e) => eligibleFor_(e, month) && (e.kiosk_id || (level >= 2 && payTypeOf_(e) === "event") || (rows[e.id] && Object.keys(rows[e.id].days || {}).length)))
         .map((e) => {
             const row = rows[e.id];
             const span = employedSpan_(e, month);
             const days = daysInSpan_(row ? row.days : null, span);
             Object.keys(days).forEach((d) => parseDay_(days[d]).parts.forEach((x) => (used[x.kiosk] = true)));
-            if (!ev) Object.keys(days).forEach((d) => (days[d] = days[d] === "V" ? "O" : days[d].replace(/,V$/, "")));
+            if (level < 2) Object.keys(days).forEach((d) => (days[d] = unnamed_(days[d])));
+            if (!level) Object.keys(days).forEach((d) => (days[d] = days[d] === "V" ? "O" : days[d].replace(/,V$/, "")));
             if (e.kiosk_id) used[e.kiosk_id] = true;
             const monthly = payTypeOf_(e) !== "event";
             return {
@@ -168,12 +198,14 @@ function rosterData_(month, ev) {
     Object.keys(rows).forEach((id) => {
         if (!last || rows[id].updated_at > last.updated_at) last = rows[id];
     });
-    return {
+    const out = {
         month, today: todayStr_(), days: daysInMonth_(month),
         kiosks: rows_("Kiosks").filter((k) => k.active || used[k.id]).map(kioskOut_),
         people,
         updated_at: last ? last.updated_at : "", updated_by: last ? last.updated_by_name : "",
     };
+    if (level >= 2) out.events = eventsInMonth_(month);
+    return out;
 }
 
 function rosterMonth_(p) {
@@ -194,16 +226,19 @@ function apiGetRoster_(p, ctx) {
  *
  * Only those dates are written, so two people can fill in different dates at once. If one of the same
  * dates was changed by someone else in the meantime, nothing is saved (code CONFLICT) and the app shows
- * what it is now.
+ * what it is now. A date at a named event must be one of that event's days. `ev`: see rosterData_.
  */
 function apiSaveRoster_(p, ctx) {
     const month = rosterMonth_(p);
+    const level = Number(p.ev) || 0;
     const changes = Array.isArray(p.changes) ? p.changes : [];
     if (!changes.length) fail_("There is nothing to save");
     if (changes.length > 5000) fail_("Too many changes at once");
     return withLock_(() => {
         const emps = indexBy_(rows_("Employees"), "id");
         const kiosks = indexBy_(rows_("Kiosks"), "id");
+        let events = null; // read only when a date names one
+        const eventOf = (id) => (events || (events = indexBy_(eventRows_(), "id")))[id];
         const rows = {};
         rows_("Roster").forEach((r) => {
             if (r.month === month) rows[r.employee_id] = r;
@@ -213,16 +248,29 @@ function apiSaveRoster_(p, ctx) {
         changes.forEach((c) => {
             const e = emps[Number(c && c.employee_id)];
             if (!e) fail_("Employee not found");
-            if (!rows[e.id] && !e.kiosk_id) fail_(e.name + " is not on the roster. Choose a kiosk on their profile first.");
+            if (!rows[e.id] && !e.kiosk_id && payTypeOf_(e) !== "event") fail_(e.name + " is not on the roster. Choose a kiosk on their profile first.");
             if (!eligibleFor_(e, month)) fail_(e.name + " was not employed in " + monthLabel_(month));
             const span = employedSpan_(e, month);
             const d = Number(c.day);
             if (!(d >= 1 && d <= daysInMonth_(month)) || Math.floor(d) !== d) fail_("That is not a date in " + monthLabel_(month));
-            const v = cleanDay_(c.v);
+            let v = cleanDay_(c.v);
             if (v === null) fail_("That is not a shift");
             if (v && (d < span.from || d > span.to)) fail_(e.name + " was not employed on " + d + " " + monthLabel_(month));
             const before = daysInSpan_(rows[e.id] ? rows[e.id].days : null, span)[String(d)] || "";
-            if (before !== (cleanDay_(c.was) || "")) conflicts.push(e.name + " on the " + ordinal_(d));
+            if ((level === 1 ? unnamed_(before) : before) !== (cleanDay_(c.was) || "")) conflicts.push(e.name + " on the " + ordinal_(d));
+            // an app that can't name events keeps the one the date had
+            if (level < 2 && v && before) {
+                const now = parseDay_(v);
+                const was = parseDay_(before);
+                if (now.event && !now.eventId && was.eventId) v = withEvent_(v, was.eventId);
+            }
+            const eventId = v ? parseDay_(v).eventId : 0;
+            if (eventId) {
+                const x = eventOf(eventId);
+                if (!x) fail_("Event not found");
+                const date = dateIn_(month, d);
+                if (date < x.from || date > x.to) fail_(x.name + " is on " + eventDates_(x) + ", not on the " + ordinal_(d));
+            }
             // a closed kiosk keeps the shifts it has; it gets no new ones
             const had = {};
             if (before) parseDay_(before).parts.forEach((x) => (had[x.shift + x.kiosk] = true));
@@ -292,17 +340,36 @@ function apiSetRosterOffs_(p, ctx) {
 
 /**
  * What someone's roster makes of their slip: what rosterMarks_ gives, and `holidays`. null when there is
- * nothing to go by — no dates filled in, or paid per event day.
+ * nothing to go by: no dates filled in, or, for someone paid per event day, no event days. `type` is the
+ * slip's pay type (the employee's when not given).
  */
-function rosterForSlip_(e, month, events) {
-    if (!e || payTypeOf_(e) === "event") return null;
+function rosterForSlip_(e, month, events, type) {
+    if (!e) return null;
     const row = rosterRow_(e.id, month);
     if (!row) return null;
     const span = employedSpan_(e, month);
     const days = daysInSpan_(row.days, span);
     if (!Object.keys(days).length) return null;
+    if ((type || payTypeOf_(e)) === "event") return eventDaysOnRoster_(days);
     const holidays = monthOffs_(e, month);
     return Object.assign({ holidays }, rosterMarks_(days, span, holidays, events));
+}
+
+// someone paid per event day: their days at an event, and nothing else. A date without one is a day they
+// didn't work, so no date is "not filled in". null when there are none.
+function eventDaysOnRoster_(days) {
+    const marks = {};
+    Object.keys(days).forEach((d) => {
+        if (parseDay_(days[d]).event) marks[d] = "event";
+    });
+    const n = Object.keys(marks).length;
+    return n ? { holidays: 0, marks, off: 0, half: 0, event: n, onTop: [], blank: 0 } : null;
+}
+
+/** How many days at an event someone has on the roster in a month (0 when none). */
+function rosterEventDays_(e, month) {
+    const r = rosterForSlip_(e, month, null, "event");
+    return r ? r.event : 0;
 }
 
 // the slip's days off become the roster's, and its event days are counted from the dates when there are any
@@ -318,10 +385,11 @@ function putRosterOnSlip_(s, r) {
 
 /**
  * A new draft takes its days off from the roster, but only from one with every date filled in: on a
- * half-made roster the dates still to come would read as worked, and paid offs as not taken.
+ * half-made roster the dates still to come would read as worked, and paid offs as not taken. Someone paid
+ * per event day takes their event days, whatever else is filled in.
  */
 function startFromRoster_(s, e) {
-    const r = rosterForSlip_(e, s.month);
+    const r = rosterForSlip_(e, s.month, null, payTypeOf_(s));
     if (r && !r.blank) putRosterOnSlip_(s, r);
 }
 
@@ -337,8 +405,10 @@ function eventMarks_(s) {
 
 /** For the slip's screen: what the roster says, and whether the draft already says the same. */
 function rosterOnSlip_(s, e) {
-    if (s.status !== "draft" || payTypeOf_(s) === "event") return null;
-    const r = rosterForSlip_(e, s.month, eventMarks_(s));
+    if (s.status !== "draft") return null;
+    const type = payTypeOf_(s);
+    // someone paid per event day: the roster's event days are all of them, so the slip's own don't count
+    const r = rosterForSlip_(e, s.month, type === "event" ? null : eventMarks_(s), type);
     if (!r) return null;
     // the same days: whole or half, at an event or not. Which of them are the paid ones is the admin's choice
     // on the slip, and makes no difference to the money — only how many are.
@@ -360,9 +430,10 @@ function apiFillSlipFromRoster_(p, ctx) {
         const e = findBy_("Employees", "id", s.employee_id);
         if (!e) fail_("Employee not found");
         stampEmployee_(s, e);
-        const events = cleanMarks_(eventMarks_(s), s.month, payTypeOf_(s), slipSpan_(s));
-        const r = payTypeOf_(s) === "event" ? null : rosterForSlip_(e, s.month, events);
-        if (!r) fail_(e.name + " has no roster for " + monthLabel_(s.month));
+        const type = payTypeOf_(s);
+        const events = type === "event" ? null : cleanMarks_(eventMarks_(s), s.month, type, slipSpan_(s));
+        const r = rosterForSlip_(e, s.month, events, type);
+        if (!r) fail_(type === "event" ? e.name + " has no days at an event on the roster in " + monthLabel_(s.month) : e.name + " has no roster for " + monthLabel_(s.month));
         const ev = itemsOf_(s.id).find((i) => i.auto && i.category === EVENT_CATEGORY_);
         const had = s.event_days || 0;
         putRosterOnSlip_(s, r);
@@ -379,11 +450,11 @@ function apiFillSlipFromRoster_(p, ctx) {
         s.updated_at = nowStr_();
         updateRows_("Salary_Slips", [s]);
         writeItems_(s.id, c.items);
-        log_(ctx, "UPDATE", "Salary_Slips", s.id, s.employee_name + " — " + monthLabel_(s.month) + " — days off from the roster — net " + s.net_salary);
+        log_(ctx, "UPDATE", "Salary_Slips", s.id, s.employee_name + " — " + monthLabel_(s.month) + (type === "event" ? " — event days" : " — days off") + " from the roster — net " + s.net_salary);
         const notes = [];
         if (r.onTop.length) notes.push("Event as well as a full day at the kiosk: " + r.onTop.map(ordinal_).join(", ") + ".");
         if (had && had !== s.event_days) notes.push("Event days are now " + s.event_days + ", counted from the dates (it was " + had + ").");
         if (noRate_(s)) notes.push("Enter the rate for an event day.");
-        return { message: ["Days off taken from the roster."].concat(notes).join(" "), data: slipDetail_(s) };
+        return { message: [type === "event" ? "Event days taken from the roster." : "Days off taken from the roster."].concat(notes).join(" "), data: slipDetail_(s) };
     });
 }

@@ -1,8 +1,8 @@
 import { Component, Suspense, useEffect } from "react";
-import { Home as HomeIcon, Users, Banknote, Menu, UserCog, Settings as Cog, History, UserCircle, LogOut, CalendarDays, Store } from "lucide-react";
+import { Home as HomeIcon, Users, Banknote, Menu, UserCog, Settings as Cog, History, UserCircle, LogOut, CalendarDays, Store, FileText, IdCard } from "lucide-react";
 import { useApp } from "./store";
 import { useRoute, navigate } from "./lib/router";
-import { isAdmin } from "./lib/format";
+import { isAdmin, isSales } from "./lib/format";
 import { Toasts, Spinner, SkeletonList, Empty } from "./components/ui";
 import TopBar from "./components/TopBar";
 import BusyOverlay from "./components/BusyOverlay";
@@ -21,10 +21,14 @@ const UsersPage = lazyScreen(() => import("./pages/Users"));
 const SettingsPage = lazyScreen(() => import("./pages/Settings"));
 const Logs = lazyScreen(() => import("./pages/Logs"));
 const Account = lazyScreen(() => import("./pages/Account"));
+const MyRoster = lazyScreen(() => import("./pages/MyRoster"));
+const MySlips = lazyScreen(() => import("./pages/MySlips"));
+const MyDetails = lazyScreen(() => import("./pages/MyDetails"));
 
 // the screens are separate files so the app starts fast; fetch them quietly once Home is up,
 // otherwise the first tap on a screen waits for its file over mobile data
 const PRELOAD_ALL = [() => import("./pages/Roster"), () => import("./pages/More"), () => import("./pages/Account")];
+const PRELOAD_SALES = [() => import("./pages/MySlips"), () => import("./pages/MyDetails"), () => import("./pages/More"), () => import("./pages/Account")];
 const PRELOAD_ADMIN = [
   () => import("./pages/Employees"),
   () => import("./pages/Payroll"),
@@ -66,10 +70,10 @@ function connectionIsCheap() {
   }
 }
 
-function usePreloadScreens(ready, admin) {
+function usePreloadScreens(ready, role) {
   useEffect(() => {
     if (!ready || !connectionIsCheap()) return;
-    const list = admin ? [...PRELOAD_ADMIN, ...PRELOAD_ALL] : PRELOAD_ALL;
+    const list = role === "owner" ? [...PRELOAD_ADMIN, ...PRELOAD_ALL] : role === "salesperson" ? PRELOAD_SALES : PRELOAD_ALL;
     let i = 0;
     let stop = false;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
@@ -85,7 +89,7 @@ function usePreloadScreens(ready, admin) {
       stop = true;
       clearTimeout(start);
     };
-  }, [ready, admin]);
+  }, [ready, role]);
 }
 
 // iPhone home-screen app: at launch, and after the login keyboard closes, iOS can think the screen is
@@ -154,10 +158,15 @@ class ScreenGuard extends Component {
 // the screens each kind of login has; any other address opens their first one
 const ADMIN_PAGES = ["home", "employees", "roster", "kiosks", "payroll", "slips", "more", "users", "settings", "logs", "account"];
 const MANAGER_PAGES = ["roster", "more", "account"];
+const SALES_PAGES = ["mine", "payslips", "more", "details", "account"];
+const pagesOf = (user) => (isAdmin(user) ? ADMIN_PAGES : isSales(user) ? SALES_PAGES : MANAGER_PAGES);
 
 function Page({ route }) {
   const { page, parts } = route;
   switch (page) {
+    case "mine": return <MyRoster month={parts[1]} />;
+    case "payslips": return <MySlips />;
+    case "details": return <MyDetails />;
     case "employees": return parts[1] ? <EmployeeDetail key={parts[1]} id={Number(parts[1])} /> : <Employees />;
     case "roster": return <Roster month={parts[1]} />;
     case "kiosks": return <Kiosks />;
@@ -176,8 +185,7 @@ export default function App() {
   const { user, booting, settings, online, logout } = useApp();
   const route = useRoute();
   const ready = !!user && !(booting && !settings.business_name);
-  const admin = isAdmin(user);
-  usePreloadScreens(ready, admin);
+  usePreloadScreens(ready, user && user.role);
   useHomeWhenLoggedOut(!user);
   useIosViewportNudge(ready);
 
@@ -191,20 +199,23 @@ export default function App() {
       </div>
     );
 
-  const pages = admin ? ADMIN_PAGES : MANAGER_PAGES;
+  const pages = pagesOf(user);
   const page = pages.includes(route.page) ? route.page : pages[0];
-  // which tab is lit: a slip belongs to Payroll, and the admin screens to More
-  const section = page === "slips" ? "payroll" : ["kiosks", "users", "settings", "logs", "account"].includes(page) ? "more" : page;
+  // which tab is lit: a slip belongs to Payroll, and the admin screens (and a salesperson's details) to More
+  const section = page === "slips" ? "payroll" : ["kiosks", "users", "settings", "logs", "account", "details"].includes(page) ? "more" : page;
 
   const tabs = [
     { id: "home", label: "Home", icon: HomeIcon },
     { id: "employees", label: "Employees", icon: Users },
     { id: "roster", label: "Roster", icon: CalendarDays },
+    { id: "mine", label: "My roster", icon: CalendarDays },
     { id: "payroll", label: "Payroll", icon: Banknote },
+    { id: "payslips", label: "Slips", icon: FileText },
     { id: "more", label: "More", icon: Menu },
   ].filter((t) => pages.includes(t.id));
   const side = [
     ...tabs.filter((t) => t.id !== "more"),
+    { id: "details", label: "My details", icon: IdCard },
     { id: "kiosks", label: "Kiosks", icon: Store },
     { id: "users", label: "Logins", icon: UserCog },
     { id: "settings", label: "Settings", icon: Cog },

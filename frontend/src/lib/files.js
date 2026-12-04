@@ -9,7 +9,18 @@ export function toCSV(rows, cols) {
 }
 
 export function downloadText(filename, text, mime = "text/csv") {
-  const blob = new Blob(["﻿" + text], { type: mime + ";charset=utf-8" });
+  downloadBlob(filename, new Blob(["﻿" + text], { type: mime + ";charset=utf-8" }));
+}
+
+/** A file sent by the server as base64 (a slip's PDF), as a Blob. */
+export function base64Blob(base64, mime) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+export function downloadBlob(filename, blob) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;

@@ -239,7 +239,11 @@ function createEnv() {
             formatDate,
             newBlob: (data, mime, name) => ({
                 html: data, mime, name,
-                getAs: (m) => { const b = { html: data, mime: m, name, setName: (n) => ((b.name = n), b) }; return b; },
+                getAs: (m) => {
+                    // a "PDF" here is the page it was made from, behind a PDF's first bytes
+                    const b = { html: data, mime: m, name, setName: (n) => ((b.name = n), b), getBytes: () => [...Buffer.from("%PDF-1.4 mock\n" + String(data), "utf8")] };
+                    return b;
+                },
             }),
         },
         CacheService: {

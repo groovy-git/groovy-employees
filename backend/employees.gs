@@ -177,8 +177,12 @@ function apiDeleteEmployee_(p, ctx) {
         if (!e) fail_("Employee not found");
         if (slipCounts_()[e.id]) fail_(e.name + " has salary slips. Mark them as left instead, so the slips stay.");
         emptyRows_("Roster", rows_("Roster").filter((r) => r.employee_id === e.id).map((r) => r._r));
+        // their app login, if they had one, is for nobody now
+        const logins = rows_("Users").filter((u) => u.role === "salesperson" && Number(u.employee_id) === e.id);
+        logins.forEach((u) => endUserSessions_(u.id));
+        emptyRows_("Users", logins.map((u) => u._r));
         deleteRow_("Employees", e);
-        log_(ctx, "DELETE", "Employees", e.id, e.name + " (Emp No. " + e.emp_no + ")");
-        return { message: "Employee deleted" };
+        log_(ctx, "DELETE", "Employees", e.id, e.name + " (Emp No. " + e.emp_no + ")" + (logins.length ? ", with their app login" : ""));
+        return { message: logins.length ? "Employee deleted, with their app login" : "Employee deleted" };
     });
 }

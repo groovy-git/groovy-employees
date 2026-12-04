@@ -26,8 +26,12 @@ export class ApiError extends Error {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Saves so far, counted as each starts and as it ends. An answer asked for before one of those may be
-// from before that save, so it is not kept (cached.js).
-const READS = new Set(["ping", "load", "bootstrap", "me", "dashboard", "listEmployees", "listMonth", "getSlip", "employeeSlips", "listUsers", "getSettings", "listLogs", "getRoster", "listKiosks"]);
+// from before that save, so it is not kept (cached.js). Every read the server has (READ_ACTIONS_ in
+// backend/api.gs) must be here too, or its own answer is thrown away and asked for again; e2e checks it.
+const READS = new Set([
+  "ping", "load", "bootstrap", "me", "dashboard", "listEmployees", "listMonth", "getSlip", "employeeSlips", "listUsers", "getSettings", "listLogs", "getRoster", "listKiosks",
+  "myRoster", "mySlips", "mySlip", "mySlipPdf", "myDetails",
+]);
 let saves = 0;
 export const saveCount = () => saves;
 export const isSince = (n) => saves !== n;

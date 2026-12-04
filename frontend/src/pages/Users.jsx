@@ -28,7 +28,7 @@ export default function UsersPage() {
       <div className="page">
         <OldFigures q={q} />
         <p className="small muted" style={{ marginTop: 0 }}>
-          An <b>admin</b> sees everything, including every salary. A <b>manager</b> makes the roster and sees nothing about pay. Employees themselves don't log in: they receive their slip by email.
+          An <b>admin</b> sees everything, including every salary. A <b>manager</b> makes the roster and sees nothing about pay. A <b>salesperson</b> sees only their own roster, slips and details.
         </p>
         {!list ? (
           <SkeletonList />
@@ -43,9 +43,13 @@ export default function UsersPage() {
                   <div className="title">
                     {u.name} {u.id === user.id && <span className="muted small">(you)</span>}
                   </div>
-                  <div className="sub ellipsis">{u.email}</div>
+                  <div className="sub ellipsis">
+                    {u.email}
+                    {u.role === "salesperson" ? (u.employee ? ` · Emp No. ${u.employee.emp_no}` : " · no employee") : ""}
+                  </div>
                 </div>
                 {!u.active && <span className="badge bad">Inactive</span>}
+                {u.role === "salesperson" && (!u.employee || u.employee.left) && <span className="badge bad">{u.employee ? "Left" : "No employee"}</span>}
                 <span className={"badge" + (u.role === "owner" ? " gold" : "")}>{ROLE_LABEL[u.role] || "No role"}</span>
               </button>
             ))}
@@ -57,6 +61,7 @@ export default function UsersPage() {
       </button>
       <UserSheet
         u={edit}
+        taken={(list || []).filter((x) => x.role === "salesperson" && (!edit || x.id !== edit.id)).map((x) => x.employee_id)}
         onClose={() => setEdit(null)}
         onSaved={() => {
           setEdit(null);
@@ -67,21 +72,38 @@ export default function UsersPage() {
   );
 }
 
-function UserSheet({ u, onClose, onSaved }) {
+function UserSheet({ u, taken, onClose, onSaved }) {
   const { toast, user } = useApp();
   const [f, setF] = useState(u || {});
   const [pwd, setPwd] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, confirmNode] = useConfirm();
+  // the employees, for a salesperson's login: kept with the Employees screen's own list
+  const er = READ.employees();
+  const { data: emps } = useCachedFetch(er.key, er.action, er.payload, () => {});
   useEffect(() => {
     setF(u || {});
     setPwd("");
   }, [u]);
   if (!u) return null;
   const self = u.id === user.id;
+  const sales = f.role === "salesperson";
+  // those still here and without a login of their own, by Emp No.; this login's own stays a choice
+  const choices = (emps || [])
+    .filter((e) => e.id === f.employee_id || (e.status !== "left" && !taken.includes(e.id)))
+    .sort((a, b) => Number(a.emp_no) - Number(b.emp_no));
+  const pick = (id) => {
+    const e = (emps || []).find((x) => x.id === id);
+    const was = (emps || []).find((x) => x.id === f.employee_id) || {};
+    // what came from the employee chosen before goes with them; what the admin typed stays
+    const keep = (k) => (f[k] && f[k] !== was[k] ? f[k] : "");
+    if (!e) return setF({ ...f, employee_id: 0, email: keep("email"), phone: keep("phone") });
+    setF({ ...f, employee_id: e.id, name: e.name, email: keep("email") || e.email || "", phone: keep("phone") || e.phone || "" });
+  };
   const save = () => {
-    if (!f.role) return toast("Choose Admin or Manager", "error");
-    run("saveUser", { ...f, password: pwd || undefined });
+    if (!f.role) return toast("Choose Admin, Manager or Salesperson", "error");
+    if (sales && !f.employee_id) return toast("Choose the employee this login is for", "error");
+    run("saveUser", { ...f, employee_id: sales ? f.employee_id : 0, password: pwd || undefined });
   };
 
   const run = async (action, payload) => {
@@ -115,6 +137,7 @@ function UserSheet({ u, onClose, onSaved }) {
               value={f.role || ""}
               onChange={(role) => setF({ ...f, role })}
               options={[
+                { value: "salesperson", label: "Salesperson" },
                 { value: "manager", label: "Manager" },
                 { value: "owner", label: "Admin" },
               ]}
@@ -124,12 +147,27 @@ function UserSheet({ u, onClose, onSaved }) {
                 ? "Sees and changes everything, including every salary."
                 : f.role === "manager"
                   ? "Makes the roster for every kiosk. No salaries, slips, employee profiles or settings."
-                  : "Choose one."}
+                  : sales
+                    ? "Sees only their own roster, who works with them, their paid offs, their final salary slips and their details. No Forgot password: if they forget it, set a new one here."
+                    : "Choose one."}
               {u.id && f.role !== u.role ? " They will be logged out and log in again." : ""}
             </div>
           </>
         )}
       </div>
+      {sales && (
+        <Field label="Employee" hint={u.id && u.employee_id && f.employee_id !== u.employee_id ? "Another employee: they will be logged out." : "Whose roster, slips and details this login shows."}>
+          <select className="input" value={f.employee_id || ""} onChange={(e) => pick(Number(e.target.value))} disabled={!emps}>
+            <option value="">{emps ? "Choose the employee" : "Loading…"}</option>
+            {choices.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.emp_no} · {e.name}
+                {e.status === "left" ? " (left)" : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <Field label="Name">
         <input className="input" value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} autoCapitalize="words" />
       </Field>
@@ -139,7 +177,10 @@ function UserSheet({ u, onClose, onSaved }) {
       <Field label="Mobile (optional)">
         <input className="input" type="tel" inputMode="tel" value={f.phone || ""} onChange={(e) => setF({ ...f, phone: e.target.value })} />
       </Field>
-      <Field label={u.id ? "New password (leave empty to keep)" : "Password"} hint="At least 6 characters. Share it with them privately.">
+      <Field
+        label={u.id ? "New password (leave empty to keep)" : "Password"}
+        hint={sales && u.id ? "Forgotten? Type a new one, save, and share it with them privately." : "At least 6 characters. Share it with them privately."}
+      >
         <input className="input" type="text" autoComplete="new-password" value={pwd} onChange={(e) => setPwd(e.target.value)} />
       </Field>
       {u.id && !self && (

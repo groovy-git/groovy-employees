@@ -16,7 +16,8 @@ const briefOf = (slip) => Object.fromEntries(BRIEF.map((k) => [k, slip[k]]));
 function summaryOf(old, rows) {
   const slips = rows.map((r) => r.slip).filter(Boolean);
   const finals = slips.filter((s) => s.status === "final");
-  const due = rows.filter((r) => r.slip || r.employee.pay_type !== "event").length;
+  // paid per event day: due a slip once they have one, or event dates on the roster
+  const due = rows.filter((r) => r.slip || r.employee.pay_type !== "event" || r.employee.roster_event_days > 0).length;
   return {
     ...old,
     employees: due,

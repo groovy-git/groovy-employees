@@ -1,20 +1,26 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, ChevronRight, Copy, Download, MessageCircle, Minus, Plus, Printer, Share2, Users } from "lucide-react";
+import { CalendarDays, ChevronRight, Copy, Download, MessageCircle, Minus, Plus, Printer, Share2, Trash2, Users } from "lucide-react";
 import { useApp } from "../store";
 import { fmtDateTime, monthLabel, plural } from "../lib/format";
 import {
-  SHIFTS, dayAt, dayOff, firstName, halves, isEvent, kioskTable, kioskText, overlap, overlapWords, parseDay, personTable, personText, shiftHere,
-  shiftHours, shiftOf, shiftWords as words, splitDay, withShift,
+  SHIFTS, dayAt, dayOff, eventDates, eventIdOf, eventName, eventOnly, eventTable, eventText, eventWhere, firstName, halves, isEvent,
+  isEventOnly, kioskTable, kioskText, overlap, overlapWords, parseDay, personTable, personText, shiftHere, shiftHours, shiftOf, shiftWords as words,
+  splitDay, withEvent, withShift, withoutEvent,
 } from "../lib/roster";
 import { copyText, printHtml, tablePrintHtml, whatsappLink, whatsappText } from "../lib/print";
-import { canSharePicture, copyPicture, kioskPicture, personPicture, rosterPicture, savePicture } from "../lib/rosterImage";
-import { Chips, Field, Seg, Sheet } from "./ui";
+import { canSharePicture, copyPicture, eventPicture, kioskPicture, personPicture, rosterPicture, savePicture } from "../lib/rosterImage";
+import { Chips, DateField, Field, Seg, Sheet } from "./ui";
 
 /**
  * One date of one person. `onKiosk`, from a person's own month, lets the kiosk be chosen here too, and
- * `others` says who else is at it that day, which that screen can't show.
+ * `others` says who else is at it that day, which that screen can't show. `events` are the events on that
+ * date: every choice with an event is at the one chosen among them (none listed: an event not named).
  */
-export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks, used, others, onKiosk, onClose, onPick }) {
+export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks, used, others, events = [], allEvents = [], onKiosk, onClose, onPick }) {
+  const current = eventIdOf(v);
+  const [eventId, setEventId] = useState(() => (events.some((x) => x.id === current) ? current : events.length ? events[0].id : 0));
+  const named = (next) => (isEvent(next) ? withEvent(next, eventId) : next);
+  const evName = events.length ? eventName(eventId, events) : "";
   const at = dayAt(v, kiosk.id);
   // a closed kiosk only where they already have a shift
   const choice = kiosks.filter((k) => k.active || k.id === kiosk.id || (parseDay(v)?.parts || []).some((x) => x.kiosk === k.id));
@@ -31,7 +37,7 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
   const option = (key, label, note, next, tone) => {
     const both = overlap(next, kiosks);
     return (
-      <button key={key} type="button" className={"cal-opt" + (next === v ? " on" : "")} disabled={closed && !["", "O", "V", saved].includes(next)} onClick={() => onPick(next)}>
+      <button key={key} type="button" className={"cal-opt" + (next === v ? " on" : "")} disabled={closed && !(next === "" || next === "O" || isEventOnly(next) || next === saved)} onClick={() => onPick(next)}>
         <span className={"sw rc-" + tone} />
         <span className="grow">
           {label}
@@ -42,18 +48,19 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
     );
   };
   const rows = [];
-  const add = (key, label, note, next, tone) => rows.push({ key, label, note, next, tone });
+  const add = (key, label, note, next, tone) => rows.push({ key, label, note, next: named(next), tone });
   SHIFTS.forEach((s) => {
     const h = shiftHere(v, s.key, kiosk.id, kiosks);
     const from = h.instead.length ? ` · instead of ${h.instead.map(nameOf).join(" and ")}` : "";
-    const pay = s.key === "F" ? "" : h.kept ? ` · with the ${other[s.key]} at ${nameOf(h.kept)}: full day` : h.event ? " · and the event: half a day off" : " · half a day off";
+    const pay = s.key === "F" ? "" : h.kept ? ` · with the ${other[s.key]} at ${nameOf(h.kept)}: full day` : h.event ? ` · and ${evName || "the event"}: half a day off` : " · half a day off";
     add(s.key, s.label, shiftHours(kiosk, s.key) + pay + from + (h.noEvent ? " · no event" : ""), h.v, s.key);
     // keeping the other half, or the event, is the usual wish; dropping it has to be asked for by name
     if (h.event) add(s.key + "-only", `${s.label} only`, `Half a day off · no event${h.instead.length ? " · nothing at " + h.instead.map(nameOf).join(" or ") : ""}`, s.key + kiosk.id, s.key);
     if (h.kept) add(s.key + "-only", `${s.label} only`, `Half a day off · nothing at ${[h.kept, ...h.instead].map(nameOf).join(" or ")}`, s.key + kiosk.id, s.key);
   });
   const shown = rows.map((r) => r.next);
-  const eventHalves = ["M", "E"].map((s) => ({ key: "v" + s, shift: s, next: s + kiosk.id + ",V" })).filter((x) => !shown.includes(x.next));
+  // a shift here and an event: the full day as well as the event, or half the day instead of it
+  const withEvents = ["F", "M", "E"].map((s) => ({ key: "v" + s, shift: s, next: named(s + kiosk.id + ",V") })).filter((x) => !shown.includes(x.next));
   const splits = kiosks
     .filter((k) => k.id !== kiosk.id && k.active)
     .flatMap((k) => ["M", "E"].map((s) => ({ key: s + k.id, shift: s, k, next: splitDay(s, kiosk.id, k.id) })))
@@ -62,7 +69,7 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
     <Sheet open onClose={onClose} title={`${person.name} · ${wd} ${d} ${monthLabel(month, true).split(" ")[0]}`}>
       {edit && edit.clash && (
         <div className="part-month small">
-          Someone else changed this date to <b>{words(saved, kiosks)}</b>. Yours: <b>{words(v, kiosks)}</b>. Save keeps yours.{" "}
+          Someone else changed this date to <b>{words(saved, kiosks, allEvents)}</b>. Yours: <b>{words(v, kiosks, allEvents)}</b>. Save keeps yours.{" "}
           <button className="link-btn" onClick={() => onPick(saved)}>Keep theirs</button>
         </div>
       )}
@@ -75,7 +82,7 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
       )}
       {at.away.length > 0 && (
         <div className="part-month small">
-          Now: <b>{words(v, kiosks)}</b>
+          Now: <b>{words(v, kiosks, allEvents)}</b>
         </div>
       )}
       {closed && <div className="part-month small">{kiosk.name} is closed, so it can't be given new shifts.</div>}
@@ -96,9 +103,229 @@ export function CellSheet({ person, d, month, wd, v, edit, saved, kiosk, kiosks,
       )}
       <div className="section-label" style={{ marginBottom: 2 }}>Off, or at an event</div>
       {option("O", "Off", usesOff(1), "O", "O")}
-      {option("V", "Event", person.offs === null ? "An event day" : `${usesOff(1)} · event pay`, "V", "V")}
-      {!closed && eventHalves.map((x) => option(x.key, `${shiftOf(x.shift).label} here, and an event`, `${shiftHours(kiosk, x.shift)} · half a day off · event pay`, x.next, x.shift))}
+      {events.length > 0 && (
+        <div style={{ margin: "6px 0 2px" }}>
+          <div className="tiny muted" style={{ marginBottom: 4 }}>
+            {events.length === 1 ? "The event on this date" : `Which event · ${events.length} on this date`}
+          </div>
+          <Chips value={eventId} onChange={setEventId} options={events.map((x) => ({ value: x.id, label: x.name }))} />
+        </div>
+      )}
+      {option("V", evName ? `${evName}, instead of the kiosk` : "Event", person.offs === null ? "An event day" : `${usesOff(1)} · event pay`, named("V"), "V")}
+      {!closed &&
+        withEvents.map((x) =>
+          option(
+            x.key,
+            `${x.shift === "F" ? "Full day" : shiftOf(x.shift).label} here, and ${evName || "an event"}`,
+            `${shiftHours(kiosk, x.shift)} · ${x.shift === "F" ? "no day off" : "half a day off"} · event pay`,
+            x.next,
+            x.shift,
+          ),
+        )}
       {v && option("clear", "Clear this date", "", "", "blank")}
+    </Sheet>
+  );
+}
+
+/* ---------- events ---------- */
+
+const sheetTitle = (person, wd, d, month) => `${person.name} · ${wd} ${d} ${monthLabel(month, true).split(" ")[0]}`;
+
+// someone else changed the date meanwhile: theirs or yours
+function Clash({ edit, saved, v, kiosks, events, onPick }) {
+  if (!edit || !edit.clash) return null;
+  return (
+    <div className="part-month small">
+      Someone else changed this date to <b>{words(saved, kiosks, events)}</b>. Yours: <b>{words(v, kiosks, events)}</b>. Save keeps yours.{" "}
+      <button className="link-btn" onClick={() => onPick(saved)}>Keep theirs</button>
+    </div>
+  );
+}
+
+function Opt({ label, note, next, v, tone, onPick }) {
+  return (
+    <button type="button" className={"cal-opt" + (next === v ? " on" : "")} onClick={() => onPick(next)}>
+      <span className={"sw rc-" + tone} />
+      <span className="grow">
+        {label}
+        {note && <small>{note}</small>}
+      </span>
+    </button>
+  );
+}
+
+/** One date of someone paid per event day, with no kiosk: which of that date's events, or none. */
+export function EventDaySheet({ person, d, month, wd, v, edit, saved, kiosks, events, allEvents, onClose, onPick }) {
+  const now = eventIdOf(v);
+  return (
+    <Sheet open onClose={onClose} title={sheetTitle(person, wd, d, month)}>
+      <Clash edit={edit} saved={saved} v={v} kiosks={kiosks} events={allEvents} onPick={onPick} />
+      {v && !events.some((x) => x.id === now) && (
+        <div className="part-month small">
+          Now: <b>{words(v, kiosks, allEvents)}</b>
+        </div>
+      )}
+      {!events.length && <div className="part-month small">There is no event on this date. Add it under By event first.</div>}
+      {events.map((x) => (
+        <Opt key={x.id} label={x.name} note={[eventWhere(x), "event pay"].filter(Boolean).join(" · ")} next={"V" + x.id} v={v} tone="V" onPick={onPick} />
+      ))}
+      {v && <Opt label="Not working" note="Clears this date" next="" v={v} tone="blank" onPick={onPick} />}
+    </Sheet>
+  );
+}
+
+/**
+ * One date of one person at one event. Someone paid per event day is there or not. Anyone else also says
+ * what becomes of their day at `kiosk`: the event instead of it (a day off there), after a full day, or
+ * with half of it — the same as the kiosk's own choices.
+ */
+export function EventCellSheet({ person, d, month, wd, v, edit, saved, event: x, kiosk, kiosks, used, allEvents, onClose, onPick }) {
+  const day = parseDay(v);
+  const here = !!day && day.eventId === x.id;
+  const at = day && day.event && !here ? (day.eventId ? eventName(day.eventId, allEvents) : "an event") : "";
+  const kioskStaff = !eventOnly(person) && kiosk;
+  const usesOff = (size) => {
+    if (person.offs === null) return "event pay";
+    const total = used - dayOff(v) + size;
+    return `Makes ${halves(total)} of ${halves(person.offs)} paid offs` + (total > person.offs ? `: ${halves(total - person.offs)} unpaid` : "") + " · event pay";
+  };
+  const rest = withoutEvent(v);
+  const opt = (key, label, note, next, tone) => <Opt key={key} label={label} note={note} next={next} v={v} tone={tone} onPick={onPick} />;
+  return (
+    <Sheet open onClose={onClose} title={sheetTitle(person, wd, d, month)}>
+      <Clash edit={edit} saved={saved} v={v} kiosks={kiosks} events={allEvents} onPick={onPick} />
+      {v && !here && (
+        <div className="part-month small">
+          Now: <b>{words(v, kiosks, allEvents)}</b>
+          {at ? `. This takes them off ${at}.` : ""}
+        </div>
+      )}
+      {!kioskStaff
+        ? opt("here", `At ${x.name}`, [eventWhere(x), "event pay"].filter(Boolean).join(" · "), "V" + x.id, "V")
+        : [
+            opt("V", `At ${x.name}, instead of the kiosk`, usesOff(1), "V" + x.id, "V"),
+            ...(kiosk.active
+              ? [
+                  opt("F", `Full day at ${kiosk.name}, and ${x.name}`, `${shiftHours(kiosk, "F")} · no day off · event pay`, `F${kiosk.id},V${x.id}`, "F"),
+                  ...["M", "E"].map((s) => opt(s, `${shiftOf(s).label} at ${kiosk.name}, and ${x.name}`, `${shiftHours(kiosk, s)} · half a day off · event pay`, `${s}${kiosk.id},V${x.id}`, s)),
+                ]
+              : []),
+          ]}
+      {here && opt("off", `Not at ${x.name}`, rest ? `Stays ${words(rest, kiosks)}` : "Clears this date", rest, "blank")}
+    </Sheet>
+  );
+}
+
+/** Add an event, or change one. `event` null: a new one, starting on `day`. */
+export function EventSheet({ event, day, busy, onClose, onSave, onDelete }) {
+  const [f, setF] = useState(() => (event ? { ...event } : { name: "", place: "", from: day, to: day, time: "", notes: "" }));
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const ready = f.name.trim() && f.place.trim() && f.from && f.to && f.to >= f.from;
+  return (
+    <Sheet
+      open
+      full
+      onClose={onClose}
+      title={event ? "Change the event" : "Add an event"}
+      footer={
+        <button className="btn block big" disabled={!ready || busy} onClick={() => onSave(f)}>
+          {event ? "Save the event" : "Add the event"}
+        </button>
+      }
+    >
+      <Field label="Name">
+        <input className="input" value={f.name} onChange={set("name")} placeholder="Phoenix Expo" maxLength={60} autoCapitalize="words" />
+      </Field>
+      <Field label="Where" hint="The place, so the salespeople know where to go">
+        <input className="input" value={f.place} onChange={set("place")} placeholder="Phoenix Marketcity, Viman Nagar" maxLength={80} autoCapitalize="words" />
+      </Field>
+      <div className="grid-2">
+        <Field label="First day">
+          <DateField value={f.from} onChange={(e) => setF({ ...f, from: e.target.value, to: !f.to || f.to < e.target.value ? e.target.value : f.to })} aria-label="First day" />
+        </Field>
+        <Field label="Last day">
+          <DateField value={f.to} min={f.from} onChange={(e) => setF({ ...f, to: e.target.value })} aria-label="Last day" />
+        </Field>
+      </div>
+      <Field label="Timings" hint="Optional">
+        <input className="input" value={f.time} onChange={set("time")} placeholder="11 AM – 10 PM" maxLength={40} />
+      </Field>
+      <Field label="Note" hint="Optional: a contact, the stall number…">
+        <textarea className="input" rows={2} value={f.notes} onChange={set("notes")} maxLength={200} />
+      </Field>
+      {event && (
+        <button className="btn secondary block mt" disabled={busy} onClick={onDelete}>
+          <Trash2 size={18} /> Delete this event
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+/**
+ * One person at one event on many dates. Someone with a kiosk says how: the event instead of the kiosk,
+ * or after a full day there. Half days are chosen date by date.
+ */
+export function EventPersonSheet({ p, event: x, month, dates, kioskFor, valueOf, employed, onOpen, onClose, onFill }) {
+  const days = eventDates(x, month, dates).filter(({ d }) => employed(p, d));
+  const kioskStaff = !eventOnly(p);
+  const [how, setHow] = useState("V");
+  const [pick, setPick] = useState(() => days.filter(({ d }) => eventIdOf(valueOf(p, d)) !== x.id).map(({ d }) => d));
+  const nextOf = (d) => {
+    if (how === "V" || !kioskStaff) return "V" + x.id;
+    const k = kioskFor(p, d);
+    return k && k.active ? `F${k.id},V${x.id}` : null;
+  };
+  const changes = days
+    .filter(({ d }) => pick.includes(d))
+    .map(({ d }) => ({ person: p, d, v: nextOf(d) }))
+    .filter((c) => c.v && c.v !== valueOf(p, c.d));
+  const toggle = (d) => setPick(pick.includes(d) ? pick.filter((y) => y !== d) : [...pick, d]);
+  return (
+    <Sheet
+      open
+      full
+      onClose={onClose}
+      title={`${p.name} · ${x.name}`}
+      footer={
+        <button className="btn block big" disabled={!changes.length} onClick={() => onFill(changes)}>
+          {changes.length ? `Put ${firstName(p.name)} at ${x.name} on ${plural("date", changes.length)}` : "No dates to change"}
+        </button>
+      }
+    >
+      {onOpen && (
+        <button className="btn secondary block mb" onClick={onOpen}>
+          <CalendarDays size={18} /> Open {firstName(p.name)}'s month
+        </button>
+      )}
+      {kioskStaff && (
+        <div className="field">
+          <label>How</label>
+          <Seg
+            value={how}
+            onChange={setHow}
+            options={[
+              { value: "V", label: "Instead of the kiosk" },
+              { value: "F", label: "After a full day" },
+            ]}
+          />
+          <div className="hint">{how === "V" ? "A day off at the kiosk, and event pay" : "The full day at their kiosk, and event pay: no day off"}</div>
+        </div>
+      )}
+      <div className="field">
+        <label>On these dates</label>
+        <div className="week-pick" style={{ flexWrap: "wrap" }}>
+          {days.map(({ d, wd }) => {
+            const there = eventIdOf(valueOf(p, d)) === x.id;
+            return (
+              <button key={d} type="button" className={pick.includes(d) || there ? "on" : ""} aria-pressed={pick.includes(d) || there} disabled={there} onClick={() => toggle(d)} style={{ minWidth: 58 }}>
+                {wd} {d}
+              </button>
+            );
+          })}
+        </div>
+        <div className="hint">Dates they are already at {x.name} stay as they are. A date at another event moves here.</div>
+      </div>
     </Sheet>
   );
 }
@@ -273,21 +500,29 @@ export function PersonSheet({ p, admin, month, dates, kiosk, kiosks, used, value
 /* ---------- sharing what is saved ---------- */
 
 /**
- * `what` is "kiosk" or a person's id. `order` is whose roster comes after whose, for sending everyone their
- * own. `mobiles` is an admin's: { id: number }, null while it is being fetched. A manager's app has none.
+ * `what` is "kiosk", "event" (the one in `event`) or a person's id. `order` is whose roster comes after
+ * whose, for sending everyone their own. `mobiles` is an admin's: { id: number }, null while it is being
+ * fetched. A manager's app has none.
  */
-export function ShareSheet({ what, data, month, kiosk, people, order, admin, mobiles, onNext, onClose }) {
+export function ShareSheet({ what, data, month, kiosk, event, people, order, admin, mobiles, onNext, onClose }) {
   const { toast, settings } = useApp();
   const [pic, setPic] = useState(null);
   const [failed, setFailed] = useState(false);
   const [asText, setAsText] = useState(false);
-  const person = what === "kiosk" ? null : data.people.find((p) => p.id === what);
+  const atEvent = what === "event";
+  const person = what === "kiosk" || atEvent ? null : data.people.find((p) => p.id === what);
   const valueOf = (p, d) => p.days[d] || "";
-  const args = person ? { person, kiosks: data.kiosks, month, valueOf } : { kiosk, kiosks: data.kiosks, month, people, valueOf };
-  const text = person ? personText(args) : kioskText(args);
-  const title = `${person ? person.name : kiosk.name} · ${monthLabel(month)}`;
-  // the kiosk's table needs a fixed-width face on WhatsApp; one person's list is plain lines
-  const message = person ? text : whatsappText(text);
+  const events = data.events || [];
+  const args = person
+    ? { person, kiosks: data.kiosks, month, valueOf, events }
+    : atEvent
+      ? { event, kiosks: data.kiosks, month, people: data.people, valueOf }
+      : { kiosk, kiosks: data.kiosks, month, people, valueOf, events };
+  const text = person ? personText(args) : atEvent ? eventText(args) : kioskText(args);
+  const name = person ? person.name : atEvent ? event.name : kiosk.name;
+  const title = `${name} · ${monthLabel(month)}`;
+  // the kiosk's table needs a fixed-width face on WhatsApp; one person's list and an event's are plain lines
+  const message = person || atEvent ? text : whatsappText(text);
   const at = person ? order.findIndex((p) => p.id === person.id) : -1;
   const next = person ? order[at + 1] : null;
   const mobile = person && mobiles ? String(mobiles[person.id] || "") : "";
@@ -299,9 +534,9 @@ export function ShareSheet({ what, data, month, kiosk, people, order, admin, mob
     let made = null;
     setPic(null); // never the last one's while the next is made
     rosterPicture(
-      person ? personPicture(args) : kioskPicture(args),
+      person ? personPicture(args) : atEvent ? eventPicture(args) : kioskPicture(args),
       { left: settings.business_name || "", right: data.updated_at ? `Last saved ${fmtDateTime(data.updated_at)}` : "" },
-      `${person ? person.name : kiosk.name}-${month}`,
+      `${name}-${month}`,
     )
       .then((p) => {
         made = p;
@@ -357,7 +592,7 @@ export function ShareSheet({ what, data, month, kiosk, people, order, admin, mob
         <MessageCircle size={18} /> WhatsApp{person ? " picture" : ""}
       </button>
       <div className="grid-2" style={{ marginTop: 10 }}>
-        <button className="btn secondary" onClick={() => printHtml(tablePrintHtml(person ? personTable(args) : kioskTable(args)))}>
+        <button className="btn secondary" onClick={() => printHtml(tablePrintHtml(person ? personTable(args) : atEvent ? eventTable(args) : kioskTable(args)))}>
           <Printer size={18} /> Print
         </button>
         <button className="btn secondary" disabled={!pic} onClick={() => save("Picture saved")}>

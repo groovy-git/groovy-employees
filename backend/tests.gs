@@ -21,9 +21,13 @@ function runTests() {
     eq("roster: off", cleanDay_(" O "), "O");
     eq("roster: cleared", cleanDay_(null), "");
     eq("roster: nonsense", ["X1", "F", "F1,M1", "M1,M2", "O,F1", "M1,E1,E2", "F0", "F1,", "{}"].map(cleanDay_), [null, null, null, null, null, null, null, null, null]);
-    eq("roster: an event", ["V", "M1,V", "E2,V"].map(cleanDay_), ["V", "M1,V", "E2,V"]);
-    eq("roster: no event on a full day, on an off, twice or first", ["F1,V", "O,V", "M1,E2,V", "V,V", "V,M1", "V1", ",V"].map(cleanDay_), [null, null, null, null, null, null, null]);
-    eq("roster: what is a day off", ["F1", "M1,E2", "M1", "E1", "O", "", undefined, "V", "M1,V", "E2,V"].map(dayOff_), [0, 0, 0.5, 0.5, 1, 0, 0, 1, 0.5, 0.5]);
+    eq("roster: an event", ["V", "M1,V", "E2,V", "F1,V"].map(cleanDay_), ["V", "M1,V", "E2,V", "F1,V"]);
+    eq("roster: a named event", ["V7", "M1,V7", "E2,V12", "F1,V3"].map(cleanDay_), ["V7", "M1,V7", "E2,V12", "F1,V3"]);
+    eq("roster: no event on a split day, on an off, twice or first", ["M1,E2,V", "M1,E1,V", "O,V", "V,V", "V,M1", "V,F1", "V0", "V07", ",V", "F1,V,V", "M1,E2,V7", "O,V7", "V7,V8", "V-1"].map(cleanDay_), [null, null, null, null, null, null, null, null, null, null, null, null, null, null]);
+    eq("roster: what is a day off", ["F1", "M1,E2", "M1", "E1", "O", "", undefined, "V", "M1,V", "E2,V", "F1,V"].map(dayOff_), [0, 0, 0.5, 0.5, 1, 0, 0, 1, 0.5, 0.5, 0]);
+    eq("roster: which event never changes a day off", ["V7", "M1,V7", "F1,V7"].map(dayOff_), [1, 0.5, 0]);
+    eq("roster: the event a date is at", ["V7", "M1,V12", "V", "F1", "O"].map((v) => parseDay_(v).eventId), [7, 12, 0, 0, 0]);
+    eq("roster: an event's name taken off, or put on", [unnamed_("V7"), unnamed_("M1,V12"), unnamed_("F1"), withEvent_("M1,V", 7), withEvent_("V3", 9), withEvent_("V3", 0)], ["V", "M1,V", "F1", "M1,V7", "V9", "V"]);
     eq("marks: two parts", ["paid", "unpaid+event", "event", "event+paid", "paid+paid", "paid+event+event", "", "paid_half+event", "+event"].map((m) => { const x = markParts_(m); return x ? x.off + (x.event ? "&" : "") : null; }), ["paid", "unpaid&", "&", null, null, null, null, "paid_half&", null]);
     eq("marks: counted in both", countsFromMarks_({ 1: "paid+event", 2: "unpaid_half+event", 3: "event", 4: "unpaid" }), { paid_off: 1, paid_half: 0, unpaid_off: 1, unpaid_half: 1, event: 3, off: 3 });
     eq("marks: per event day, only the event is left", cleanMarks_({ 1: "paid+event", 2: "unpaid", 3: "event", 4: "junk+event" }, "2026-09", "event"), { 1: "event", 3: "event" });
@@ -40,6 +44,7 @@ function runTests() {
     eq("marks: a roster off that the slip has as an event is both", rosterMarks_({ 1: "O", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1, { 1: "event" }), { marks: { 1: "unpaid+event", 2: "paid" }, off: 1, half: 0, event: 1, onTop: [], blank: 0 });
     eq("marks: an event on a full day is as well as it", rosterMarks_({ 1: "F1", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1, { 1: "event" }), { marks: { 1: "event", 2: "paid" }, off: 1, half: 0, event: 1, onTop: [1], blank: 0 });
     eq("marks: events on the roster", rosterMarks_({ 1: "V", 2: "O", 3: "M1,V", 4: "M1", 5: "F1" }, wk, 2), { marks: { 1: "paid+event", 2: "paid", 3: "unpaid_half+event", 4: "unpaid_half" }, off: 1, half: 1, event: 2, onTop: [], blank: 0 });
+    eq("marks: a full day and an event on the roster takes no off", rosterMarks_({ 1: "F1,V", 2: "O", 3: "F1", 4: "F1", 5: "F1" }, wk, 1), { marks: { 1: "event", 2: "paid" }, off: 1, half: 0, event: 1, onTop: [1], blank: 0 });
     eq("marks: offs, then events, then half days", rosterMarks_({ 1: "M1,V", 2: "V", 3: "M1", 4: "O", 5: "V" }, wk, 2.5), { marks: { 1: "unpaid_half+event", 2: "paid+event", 3: "paid_half", 4: "paid", 5: "unpaid+event" }, off: 1, half: 1, event: 3, onTop: [], blank: 0 });
     // whatever the roster, the slip's own rules accept it
     // and the pay is what it must be: the base, less a day's salary for each day away beyond the paid offs

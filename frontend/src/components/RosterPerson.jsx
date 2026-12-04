@@ -1,21 +1,25 @@
 import { AlertTriangle, CalendarRange, CopyPlus, Minus, Plus, Share2, Users } from "lucide-react";
 import { monthLabel, plural } from "../lib/format";
-import { dayOff, firstName, halves, kioskCodes, overlap, overlapWords, parseDay, personSummary, shiftHours, shiftOf, shiftWords } from "../lib/roster";
+import { dayOff, eventCodes, eventOnly, firstName, halves, kioskCodes, overlap, overlapWords, parseDay, personSummary, shiftHours, shiftOf, shiftWords } from "../lib/roster";
 import { Chips, Empty } from "./ui";
 
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /**
  * One person's month as a calendar, whatever kiosks they work at: the whole month on one screen, a tap
- * on a date to change it. The boxes look like the kiosk's, with a short code where it isn't their own.
+ * on a date to change it. The boxes look like the kiosk's, with a short code where it isn't their own,
+ * and the event's short name on a day at one. Someone paid per event day, with no kiosk, only has events.
  */
-export default function RosterPerson({ p, people, names, unsaved, dates, month, today, kiosks, valueOf, editOf, employed, offs, admin, dirty, loading, onWho, onDay, onFill, onCopy, onShare, onOffs }) {
-  if (!p) return <Empty icon={Users} title="Nobody on the roster" text={admin ? "Choose a kiosk on each salesperson's profile to put them on the roster." : "Ask an admin to choose a kiosk on each salesperson's profile."} />;
+export default function RosterPerson({ p, people, names, unsaved, dates, month, today, kiosks, events, valueOf, editOf, employed, offs, admin, dirty, loading, onWho, onDay, onFill, onCopy, onShare, onOffs }) {
+  if (!p) return <Empty icon={Users} title="Nobody on the roster" text={admin ? "Choose a kiosk on each salesperson's profile to put them on the roster. Those paid per event day are on it by themselves." : "Ask an admin to choose a kiosk on each salesperson's profile."} />;
   const codes = kioskCodes(kiosks);
+  const evCodes = eventCodes(events);
   const home = kiosks.find((k) => k.id === p.kiosk_id);
+  const only = eventOnly(p);
   const sum = personSummary(p, dates, valueOf, kiosks);
   const lead = (dates[0].dow + 6) % 7; // weeks start on Monday
   const first = firstName(p.name);
+  const usedEvents = (events || []).filter((x) => dates.some(({ d }) => parseDay(valueOf(p, d))?.eventId === x.id));
 
   return (
     <>
@@ -62,7 +66,9 @@ export default function RosterPerson({ p, people, names, unsaved, dates, month, 
             </div>
           )}
           <div className="muted">
-            {[...(home ? (home.active ? [] : [`${home.name} is closed`]) : ["No kiosk on their profile"]), ...sum.kiosks.map((k) => `${k.name} ${plural("day", k.days).replace(String(k.days), halves(k.days))}`), ...(sum.events ? [plural("event", sum.events)] : []), sum.blank ? `${plural("date", sum.blank)} not filled in` : "every date filled in"].join(" · ")}
+            {only
+              ? ["Paid per event day", sum.events ? plural("event day", sum.events) : "no event days yet"].join(" · ")
+              : [...(home ? (home.active ? [] : [`${home.name} is closed`]) : ["No kiosk on their profile"]), ...sum.kiosks.map((k) => `${k.name} ${plural("day", k.days).replace(String(k.days), halves(k.days))}`), ...(sum.events ? [plural("event", sum.events)] : []), sum.blank ? `${plural("date", sum.blank)} not filled in` : "every date filled in"].join(" · ")}
           </div>
         </div>
       </div>
@@ -89,6 +95,8 @@ export default function RosterPerson({ p, people, names, unsaved, dates, month, 
             employed={employed(p, d)}
             kiosks={kiosks}
             codes={codes}
+            evCodes={evCodes}
+            events={events}
             onTap={() => onDay(d)}
           />
         ))}
@@ -101,12 +109,19 @@ export default function RosterPerson({ p, people, names, unsaved, dates, month, 
               <span className={"sw rc-" + s} /> {shiftOf(s).label} {shiftHours(home, s)}
             </span>
           ))}
-        <span>
-          <span className="sw rc-O" /> Off
-        </span>
+        {!only && (
+          <span>
+            <span className="sw rc-O" /> Off
+          </span>
+        )}
         <span>
           <span className="sw rc-V" /> Event
         </span>
+        {usedEvents.map((x) => (
+          <span key={"e" + x.id}>
+            <b>{evCodes[x.id]}</b> {x.name}
+          </span>
+        ))}
         {sum.kiosks
           .filter((k) => k.id !== p.kiosk_id)
           .map((k) => (
@@ -116,25 +131,30 @@ export default function RosterPerson({ p, people, names, unsaved, dates, month, 
           ))}
       </div>
 
-      <div className="grid-2 mt">
-        <button className="btn secondary small" onClick={onFill}>
-          <CalendarRange size={16} /> Fill many dates
-        </button>
-        <button className="btn secondary small" onClick={onCopy} disabled={loading}>
-          <CopyPlus size={16} /> Copy last month
-        </button>
-      </div>
+      {!only && (
+        <div className="grid-2 mt">
+          <button className="btn secondary small" onClick={onFill}>
+            <CalendarRange size={16} /> Fill many dates
+          </button>
+          <button className="btn secondary small" onClick={onCopy} disabled={loading}>
+            <CopyPlus size={16} /> Copy last month
+          </button>
+        </div>
+      )}
       {!dirty && (
         <button className="btn block mt" onClick={onShare}>
           <Share2 size={18} /> Share with {first}
         </button>
       )}
-      <div className="tiny muted center mt">A half shift counts as half a day off.</div>
+      <div className="tiny muted center mt">
+        {only ? "Tap a date to choose the event that day. Many dates at once: By event, tap their name." : "A half shift counts as half a day off. A full day and an event is event pay, no day off."}
+      </div>
     </>
   );
 }
 
-function DayBox({ p, d, sunday, today, v, edit, over, employed, kiosks, codes, onTap }) {
+/** One date of a person's month. Also a salesperson's own calendar, where `changed` marks a date changed since they last looked. */
+export function DayBox({ p, d, sunday, today, v, edit, over, changed, readOnly, employed, kiosks, codes, evCodes, events, onTap }) {
   const num = <span className={"n" + (sunday ? " sun" : "")}>{d}</span>;
   if (!employed)
     return (
@@ -148,24 +168,26 @@ function DayBox({ p, d, sunday, today, v, edit, over, employed, kiosks, codes, o
   const event = !!day && day.event && !day.parts.length;
   const label = !day ? "" : day.off ? "Off" : event ? "Event" : split ? "M+E" : shiftOf(day.parts[0].shift).short;
   const tone = !day ? "blank" : day.off ? "O" : event ? "V" : split ? "F" : day.parts[0].shift;
-  // the kiosks that aren't their own; for a split day with neither their own, both
-  const away = day ? day.parts.filter((x) => x.kiosk !== p.kiosk_id).map((x) => codes[x.kiosk] || "?").concat(day.event && day.parts.length ? ["+Ev"] : []) : [];
+  // the kiosks that aren't their own; for a split day with neither their own, both. And the event's name.
+  const ev = day && day.event ? (day.eventId && evCodes[day.eventId]) || "" : "";
+  const away = day ? day.parts.filter((x) => x.kiosk !== p.kiosk_id).map((x) => codes[x.kiosk] || "?") : [];
+  const below = [away.join("/"), day && day.event && day.parts.length ? "+" + (ev || "Ev") : event ? ev : ""].filter(Boolean).join(" ");
   return (
     <button
       type="button"
-      className={`rc rc-${tone} pc` + (over ? " over" : "") + (edit ? " edited" : "") + (edit && edit.clash ? " clash" : "") + (today ? " today" : "")}
+      className={`rc rc-${tone} pc` + (over ? " over" : "") + (edit ? " edited" : "") + (edit && edit.clash ? " clash" : "") + (changed ? " changed" : "") + (today ? " today" : "")}
       onClick={onTap}
-      aria-label={`${d}: ${shiftWords(v, kiosks)}${both ? ", " + overlapWords(both) : ""}${over ? (dayOff(v) === 1 ? ", unpaid" : ", unpaid half day") : ""}${edit ? ", not saved" : ""}`}
+      aria-label={`${d}: ${shiftWords(v, kiosks, events)}${both ? ", " + overlapWords(both) : ""}${over ? (dayOff(v) === 1 ? ", unpaid" : ", unpaid half day") : ""}${edit ? ", not saved" : ""}${changed ? ", changed" : ""}`}
     >
       {num}
-      {label || <Plus size={13} />}
-      {(away.length > 0 || both) && (
-        <small className={both ? "bad-text" : ""}>
+      {label || (readOnly ? "" : <Plus size={13} />)}
+      {(below || both) && (
+        <small className={"ellipsis" + (both ? " bad-text" : "")}>
           {both ? "⚠" : ""}
-          {away.join("/").replace("/+Ev", "+Ev")}
+          {below}
         </small>
       )}
-      {over && !away.length && <small>unpaid</small>}
+      {over && !below && <small>unpaid</small>}
     </button>
   );
 }

@@ -10,9 +10,9 @@ Admin's phone or laptop (installed app)  ──►  Google Apps Script (backend)
 ```
 
 - **All data lives in your Google Sheet.** GitHub only hosts the app's screens, not the data.
-- **Two kinds of login.** An **admin** sees everything. A **manager** makes the roster and sees nothing about pay. Employees are records, not users. Each one gets their slip by email, and you can also share it by WhatsApp or print it.
+- **Three kinds of login.** An **admin** sees everything. A **manager** makes the roster and sees nothing about pay. A **salesperson** sees only their own roster, slips and details (see [Salespeople in the app](#salespeople-in-the-app)). Each employee also gets their slip by email, and you can share it by WhatsApp or print it.
 - **What it keeps about an employee:** number, name, role, location, date of birth, date of joining, mobile, email, address, and how they are paid (a monthly base salary, or a rate per event day).
-- **On the phone:** the app remembers the last figures of each screen, so that it opens at once and then updates (the turning arrows at the top). They are erased on log out, when a login is ended or its role changes, and are not shown after a week. An admin's phone therefore holds salaries while the app is closed; a manager's holds only the roster. Nothing can be changed, shared or emailed until the fresh figures have come.
+- **On the phone:** the app remembers the last figures of each screen, so that it opens at once and then updates (the turning arrows at the top). They are erased on log out, when a login is ended or its role changes, and are not shown after a week. An admin's phone therefore holds salaries while the app is closed; a manager's holds only the roster; a salesperson's holds only their own roster, slips and details. Nothing can be changed, shared or emailed until the fresh figures have come.
 - **What it never keeps:** bank account details, PAN, Aadhaar or any other ID number. There is nowhere to type them.
 
 ## How a salary is worked out
@@ -61,7 +61,8 @@ Net salary = Base salary + Earnings − Deductions
 Some salespeople work only at events and have no monthly salary. On their profile choose **Paid: Per event day** and give the rate for a day.
 
 - Their slip has no base salary and no days off, so the holiday rule doesn't apply. It is the event days × the rate, plus any other earnings and deductions you add.
-- They get a slip only for a month they worked. **Prepare drafts** skips them and Home doesn't count them as waiting; in Payroll they show **No slip** until you tap their name to start one.
+- They are on the **roster** by themselves, with no kiosk: put them at events under **By event** (see [Events](#events)). A month with event days on the roster gets a draft from **Prepare drafts**, with those days and their dates.
+- A month with no event days on the roster: no slip unless you start one. **Prepare drafts** skips them and Home doesn't count them as waiting; in Payroll they show **No slip** until you tap their name to start one.
 - A slip with nothing to pay can't be finalized. Enter the event days, or delete the draft.
 - If you change how someone is paid, a draft that is already open keeps the way it was made. Delete it and start it again.
 
@@ -83,12 +84,47 @@ Some salespeople work only at events and have no monthly salary. On their profil
 **What it means for pay**
 
 - An **Event** instead of the kiosk is a day off at the kiosk **and** an event day: it uses a paid off while one is left, otherwise a day's salary is deducted, and the event rate is added. With half the day at the kiosk it is half a day off and the full event rate.
+- **Full day here, and an event** (tap the box, under **Off, or at an event**) is the whole day at the kiosk and an event as well: no day off is used, nothing is deducted, and the event rate is added. It is for one kiosk; a day split between two kiosks can't have an event on the roster, but can still be marked **Event as well as the kiosk** on the slip.
 - An **Off** is a day off. A **half shift on its own is half a day off**. Two halves at two kiosks are a full day. A full shift is one day whatever the kiosk's hours.
 - Each person's number of **paid offs** is **Paid holidays a month** on their profile (or the one in Settings). An admin can change it for one month on the roster; a manager can't, because it changes pay. An off not taken is still paid as an extra day.
 - **A new draft slip takes its days off from the roster** when every date the person was employed is filled in. If any date isn't, the draft is made as if there were no roster.
-- **Fill from roster** on a draft slip takes the days off and the events again, for example after the roster changed. Offs use the paid ones first, then events, then half shifts; the pay is the same in any order. Other lines and the note stay. A date the slip has as an event and the roster as off becomes both. With events on the roster, the event days are counted from the dates.
+- **Fill from roster** on a draft slip takes the days off and the events again, for example after the roster changed. Offs use the paid ones first, then events, then half shifts; the pay is the same in any order. Other lines and the note stay. A date the slip has as an event and the roster as off becomes both; one the roster has as a full day stays an event as well as the kiosk. With events on the roster, the event days are counted from the dates.
 - Someone with events and no rate on their profile still gets a draft; it can't be finalized until the rate is entered.
 - A slip never changes by itself when the roster does, and a final slip is never touched.
+
+### Events
+
+Events are on the roster too: **By event**, the third way under the month (By kiosk | By event | By person). Admins and managers can add and change them.
+
+- **Add an event:** its name, where it is, the first and last day (at most two months), and if you want the timings and a note (a contact, the stall number). Several events can be on the same day, at different places.
+- **Who goes:** the event's dates are down the side. Everyone paid per event day who is employed then is there by themselves; **Add someone** brings in someone from a kiosk. Tap a name to put them on many dates at once, or a box for one date. A date with nobody at the event says **Nobody**.
+- **Someone from a kiosk** is there either **instead of the kiosk** (a day off there, with event pay) or **after a full day at the kiosk** (no day off, event pay). Half a day at the kiosk and the event is chosen date by date.
+- **One event a day for each person.** Putting someone at another event that day moves them there.
+- The kiosk's grid and each person's calendar show the event's short name. On the kiosk's grid, choosing an event for someone asks **which event** when there is more than one that day.
+- **Share** (top right) sends the event's roster as a picture, print or text: who is there each day, the place and the timings. **Send each person their own** sends each of them their month, with the events named.
+- **Changing an event's dates** isn't possible while someone is on a date it would no longer have; move them first. **Delete** works only when nobody is at it.
+- **For pay** an event is what it was before: the name only says which one. Someone paid per event day is paid for their days at an event on the roster; a date without one is a day they didn't work.
+- The **Events** sheet in the Google Sheet holds them. It is made by **Setup / repair sheets**, so after this update run Setup once; until then the roster works as before, and adding an event asks for it.
+
+## Salespeople in the app
+
+A salesperson can log in with their own email and a password an admin gives them. They see only what is theirs.
+
+- **My roster:** their month as a calendar, with **Today** and **Tomorrow** at the top (the kiosk and its timings, or the event's name, place and timings). Arrows go to other months.
+    - **Their paid offs**, for example "Off 1 of 2 · 1 left". Someone paid per event day sees their event days instead.
+    - **Tap a date** to see it in words and **who works with them**: the first names and shifts of the others at the same kiosk or event that day. Nothing else about the others: not their offs, other dates, numbers or pay.
+    - **Changes show as soon as the roster is saved.** A date changed since they last looked has a red dot, with a line at the top saying how many, and **OK** to clear it. The very first time they look, nothing is marked.
+- **Slips:** their **final** slips only, newest first. Tap one to read it as on the email and **Download PDF**. A slip still being worked on, or one reopened, isn't shown until it is final again.
+- **More → My details:** their number, name, role, kiosk, dates, phone numbers, email and address, read-only. Something wrong? They tell an admin. Their salary and rates are not shown here.
+- **Account:** they can change their own password, since they know the old one.
+
+**Giving a salesperson a login.** **More → Logins → Add login → Salesperson**, then choose the employee. Their name, email and mobile are filled in from the profile; check the email, type a password and share both with them privately. One login per employee. Only admins can add, change or delete logins.
+
+**A forgotten password.** There is no **Forgot password?** for salespeople (the screen says to ask an admin). An admin opens their login in **More → Logins**, types a new password, saves and shares it with them.
+
+**Someone who leaves.** Their login stops by itself the day after their last day, once they are marked **Left** on their profile, and at once when their employee record is deleted (deleting the employee deletes the login too). **Logins** shows **Left** beside such a login. **Deactivate** stops a login at any time.
+
+**After this update** the owner runs **Groovy Employees → 1. Setup / repair sheets** once: it adds a column to the Logins tab. Until then the app asks for Setup, and nobody can log in.
 
 ---
 
@@ -171,7 +207,7 @@ It works the same in a laptop browser.
     - **Roles**: the list an employee's role is chosen from, one per line. Add your own here. Taking a role off the list doesn't change anyone who already has it.
     - **Salary rules**: check **30** days in a salary month and **1** paid holiday.
     - **Slip & email**: the line at the foot of the slip, and an address to copy on every slip email if you want one (your accountant, say).
-2. **More → Logins**: add anyone else who should log in, as an **Admin** (sees every salary) or a **Manager** (makes the roster, sees nothing about pay). A change of role logs that person out.
+2. **More → Logins**: add anyone else who should log in, as an **Admin** (sees every salary), a **Manager** (makes the roster, sees nothing about pay) or a **Salesperson** (sees only their own roster, slips and details; see [Salespeople in the app](#salespeople-in-the-app)). A change of role logs that person out.
 3. **More → Kiosks**: add each kiosk with its timings. A kiosk that shuts is closed, not deleted, so old rosters keep it.
 4. **Employees → Add employee** for each person:
     - **Emp No.** is the number that person has as `id` in the Groovy Kiosk sheet. You type it; the app only checks that no two employees share one. For someone who isn't in Kiosk, use any unused number.
@@ -185,7 +221,7 @@ It works the same in a laptop browser.
 
 Usually on the 1st, for the month just ended. **Home** shows that month and what is left to do.
 
-1. **Payroll**. It opens on last month. Tap **Prepare drafts** to make a draft slip for everyone on a monthly salary. For someone paid per event day who worked that month, tap their name to start their slip.
+1. **Payroll**. It opens on last month. Tap **Prepare drafts** to make a draft slip for everyone on a monthly salary, and for everyone paid per event day with event days on the roster. For someone paid per event day who worked that month but isn't on the roster, tap their name to start their slip.
 2. Tap each name:
     - Set **Days off taken**, or tap **Fill from roster**. The line under it says what that comes to.
     - Set **Event days worked** if they worked at events that month.
@@ -279,7 +315,7 @@ Groovy Employees sits beside Groovy Kiosk, so it takes on whatever sharing the f
 - **Try it first on a test copy:** **Groovy Employees → 2. Load demo data** fills an empty sheet with six made-up employees, two kiosks, a roster and two months of slips.
 - **Going live after testing:** **Groovy Employees → 3. Reset all data…**, then type `RESET`.
     - It deletes every employee, every salary slip, the roster and the activity log, and logs everyone out. The slip PDFs in `Salary_Slips` go to Drive's bin, where they can be recovered for 30 days.
-    - It keeps the logins and passwords, the kiosks, and everything in Settings (company, roles, salary rules).
+    - It keeps the admins' and managers' logins and passwords, the kiosks, and everything in Settings (company, roles, salary rules). Salespeople's logins go with their employees.
     - A copy of the Sheet as it was is saved in `Back_up` first. If that copy can't be made, nothing is deleted.
     - This can't be undone from the app. To go back, use the copy in `Back_up`.
 
@@ -290,7 +326,8 @@ Groovy Employees sits beside Groovy Kiosk, so it takes on whatever sharing the f
 | "Couldn't reach the server" | Check the internet. Check that `VITE_API_URL` is the `/exec` URL and that the deployment's access is **Anyone**. |
 | App shows old screens | Close the app fully and reopen it. The update installs automatically. |
 | "Sheet … missing" or "The app was updated — run Setup" | Run **Groovy Employees → 1. Setup / repair sheets**. It is safe to repeat. |
-| Forgot your password | **Forgot password?** on the login screen emails a 6-digit code. If the email can't be received, use **Groovy Employees → Reset an admin password…** in the Sheet. |
+| Forgot your password | **Forgot password?** on the login screen emails a 6-digit code to an admin or manager. If the email can't be received, use **Groovy Employees → Reset an admin password…** in the Sheet. A salesperson asks an admin, who sets a new one in **More → Logins**. |
+| A salesperson: "Your login has ended" | Their profile says **Left** and their last day has passed. If that is a mistake, correct the profile. |
 | "… has no email address" | Add the email on the employee's profile, then tap **Email** on the slip. |
 | "Google's daily email limit has been reached" | Try again tomorrow, or share the slip by WhatsApp or print. |
 | "The PDF could not be saved to Drive" | Open the slip and tap **Save PDF**. The slip itself is final either way. |
@@ -303,8 +340,8 @@ Groovy Employees sits beside Groovy Kiosk, so it takes on whatever sharing the f
 ## For developers
 
 ```
-backend/   Apps Script (.gs): api.gs (doPost + action table), auth, employees, kiosks, roster, slips (the maths), slipdoc (text, PDF, email), setup
-  dev/     mock-gas.js (in-memory Apps Script, Sheets and Drive), e2e.js (908 checks), server.js (local API)
+backend/   Apps Script (.gs): api.gs (doPost + action table), auth, employees, kiosks, roster, events, mine (a salesperson's own), slips (the maths), slipdoc (text, PDF, email), setup
+  dev/     mock-gas.js (in-memory Apps Script, Sheets and Drive), e2e.js (1068 checks), server.js (local API)
 frontend/  Vite + React PWA: src/pages (screens), src/components, src/lib (api, slip figures, printing)
 ```
 
@@ -312,7 +349,7 @@ Run everything locally, without Google, on demo data:
 
 ```bash
 cd frontend && npm install
-npm run dev:mock             # terminal 1: API on :8787 with demo data (admin@demo.local / admin123, manager@demo.local / manager123)
+npm run dev:mock             # terminal 1: API on :8787 with demo data (admin@demo.local / admin123, manager@demo.local / manager123, sales@demo.local / sales123)
 npm run dev                  # terminal 2: app on http://localhost:5174
 node ../backend/dev/e2e.js   # backend end-to-end tests
 ```
@@ -325,6 +362,7 @@ Rules the backend enforces:
 - One slip per employee per month. None for a month that hasn't started, before joining, or after leaving.
 - Someone paid per event day has no base on their slip whatever the app sends, and none of the lines the app writes itself (unpaid leave, holiday not taken, event pay) can be sent in as an ordinary line.
 - Every action lists the roles that may call it. A manager reaches only the roster and their own account, and no reply to them holds pay, phone numbers, addresses or dates of birth. A login is never made an admin unless that was chosen.
+- A salesperson reaches only the `my…` actions (`mine.gs`) and their own account. Each takes the employee from the login (`Users.employee_id`), never from the request; of anyone else they get only the names and shifts of those working with them that day. Their slip PDF is made on the server and sent as data, since the Drive folder is private. Never put them on `R_`.
 - `load` answers several reads in one request: only reads, each checked against its own roles. Each table is then read once, which is most of the speed. The app keeps the answers (`lib/cached.js`, `lib/load.js`); an answer asked for before a save is never kept.
 - A saved reply is filed under the session that asked, so a request id alone opens nothing.
 - A roster save that would overwrite a date someone else changed meanwhile is refused whole.

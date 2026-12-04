@@ -1,7 +1,7 @@
-import { UserCog, Settings, History, KeyRound, LogOut, ChevronRight, Smartphone, Store } from "lucide-react";
+import { UserCog, Settings, History, KeyRound, LogOut, ChevronRight, Smartphone, Store, IdCard } from "lucide-react";
 import { useApp } from "../store";
 import { navigate } from "../lib/router";
-import { ROLE_LABEL, isAdmin } from "../lib/format";
+import { ROLE_LABEL, isAdmin, isSales } from "../lib/format";
 import TopBar from "../components/TopBar";
 import { Avatar, useConfirm } from "../components/ui";
 
@@ -12,11 +12,12 @@ export default function More() {
     ...(isAdmin(user)
       ? [
           { id: "kiosks", label: "Kiosks", sub: "Names and timings, for the roster", icon: Store },
-          { id: "users", label: "Logins", sub: "Admins and managers who can log in", icon: UserCog },
+          { id: "users", label: "Logins", sub: "Admins, managers and salespeople who can log in", icon: UserCog },
           { id: "settings", label: "Settings", sub: "Company, holiday and salary rules, slip email", icon: Settings },
           { id: "logs", label: "Activity log", sub: "Who did what", icon: History },
         ]
       : []),
+    ...(isSales(user) ? [{ id: "details", label: "My details", sub: "What the company has on file about you", icon: IdCard }] : []),
     { id: "account", label: "My account", sub: "Change password", icon: KeyRound },
   ];
 

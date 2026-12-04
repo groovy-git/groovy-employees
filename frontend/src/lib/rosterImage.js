@@ -1,5 +1,5 @@
 import { monthLabel } from "./format";
-import { SHIFTS, dayAt, monthDates, offDates, parseDay, shiftHours, shiftOf, shortNames } from "./roster";
+import { SHIFTS, dayAt, eventDates, eventDays, eventIdOf, eventName, eventOnly, isEvent, monthDates, offDates, parseDay, peopleAt, shiftHours, shiftOf, shortNames } from "./roster";
 
 /**
  * The roster as a picture of a table, for WhatsApp: a text message there can't hold one. Drawn on a
@@ -25,53 +25,92 @@ const DATE_W = 142;
 
 // one person's date in the kiosk's table: what they do here, and a small line with the rest. Someone
 // covering from another kiosk shows only the dates they work here, so those stand out.
-function kioskCell(v, p, d, kiosk, kiosks) {
+function kioskCell(v, p, d, kiosk, kiosks, events) {
   const at = dayAt(v, kiosk.id);
   if (p.kiosk_id !== kiosk.id && !at.here) return { kind: "none" };
   if (d < p.from || d > p.to) return { kind: "out" };
   if (at.blank) return { kind: "blank" };
   if (at.off) return { kind: "O", text: "Off" };
   const name = (id) => (kiosks.find((k) => k.id === id) || { name: "another kiosk" }).name;
-  if (!at.here && !at.away.length) return { kind: "V", text: "Event" };
+  if (!at.here && !at.away.length) return { kind: "V", text: eventName(at.eventId, events) };
   if (!at.here) return { kind: "away", text: at.away.map((x) => name(x.kiosk)).join(", ") + (at.event ? ", event" : ""), small: true };
-  if (at.event) return { kind: at.here, text: shiftOf(at.here).label, sub: "and an event" };
+  if (at.event) return { kind: at.here, text: shiftOf(at.here).label, sub: at.eventId ? "and " + eventName(at.eventId, events) : "and an event" };
   const rest = at.away[0];
   return { kind: at.here, text: shiftOf(at.here).label, sub: rest ? `${shiftOf(rest.shift).label}: ${name(rest.kiosk)}` : "" };
 }
 
-export function kioskPicture({ kiosk, kiosks, month, people, valueOf }) {
+export function kioskPicture({ kiosk, kiosks, month, people, valueOf, events }) {
   const names = shortNames(people);
   return {
     title: kiosk.name,
     legend: SHIFTS.map((s) => ({ kind: s.key, text: `${s.label}  ${shiftHours(kiosk, s.key)}` })),
     cols: people.map((p, i) => ({ label: names[i], width: 1 })),
-    rows: monthDates(month).map(({ d, wd, dow }) => ({ d, wd, sunday: dow === 0, cells: people.map((p) => kioskCell(valueOf(p, d), p, d, kiosk, kiosks)) })),
+    rows: monthDates(month).map(({ d, wd, dow }) => ({ d, wd, sunday: dow === 0, cells: people.map((p) => kioskCell(valueOf(p, d), p, d, kiosk, kiosks, events)) })),
     month,
   };
 }
 
-export function personPicture({ person, kiosks, month, valueOf }) {
-  const dates = monthDates(month).filter(({ d }) => d >= person.from && d <= person.to);
-  const { offs, events } = offDates(person, dates, valueOf);
+/** One event: its dates down, the people at it across. */
+export function eventPicture({ event: x, kiosks, month, people, valueOf }) {
+  const here = peopleAt(x, people, monthDates(month), month, valueOf);
+  const names = shortNames(here);
   const kioskOf = (id) => kiosks.find((k) => k.id === id);
   return {
+    title: x.name,
+    legend: [{ text: [x.place, eventDays(x), x.time].filter(Boolean).join("   ·   ") }],
+    cols: here.length ? here.map((p, i) => ({ label: names[i], width: 1 })) : [{ label: "Nobody yet", width: 1 }],
+    rows: eventDates(x, month, monthDates(month)).map(({ d, wd, dow }) => ({
+      d, wd, sunday: dow === 0,
+      cells: here.length
+        ? here.map((p) => {
+            const v = valueOf(p, d);
+            if (d < p.from || d > p.to) return { kind: "out" };
+            if (eventIdOf(v) !== x.id) return { kind: "blank" };
+            const a = parseDay(v).parts[0];
+            return a ? { kind: "V", text: "Here", sub: `and ${shiftOf(a.shift).label}${kioskOf(a.kiosk) ? " at " + kioskOf(a.kiosk).name : ""}` } : { kind: "V", text: "Here" };
+          })
+        : [{ kind: "blank" }],
+    })),
+    month,
+  };
+}
+
+export function personPicture({ person, kiosks, month, valueOf, events: list }) {
+  const only = eventOnly(person);
+  const dates = monthDates(month).filter(({ d }) => d >= person.from && d <= person.to && (!only || isEvent(valueOf(person, d))));
+  const { offs, events } = offDates(person, dates, valueOf);
+  const kioskOf = (id) => kiosks.find((k) => k.id === id);
+  const eventOf = (id) => (list || []).find((x) => x.id === id);
+  if (only)
+    return {
+      title: person.name,
+      legend: [{ text: events.length ? `Event: ${events.join(", ")}` : "No events yet" }],
+      cols: [{ label: "Event", width: 1.1 }, { label: "Place", width: 1.1 }, { label: "Time", width: 0.9 }],
+      rows: dates.map(({ d, wd, dow }) => {
+        const x = eventOf(eventIdOf(valueOf(person, d)));
+        return { d, wd, sunday: dow === 0, cells: [{ kind: "V", text: x ? x.name : "Event" }, { kind: "plain", text: x ? x.place : "" }, { kind: "plain", text: x ? x.time : "" }] };
+      }),
+      month,
+    };
+  return {
     title: person.name,
-    legend: [{ text: [offs.length ? `Off: ${offs.join(", ")}` : "No offs", events.length ? `Event: ${events.join(", ")}` : ""].filter(Boolean).join("     ") }],
+    legend: [{ text: [person.offs === null ? "" : offs.length ? `Off: ${offs.join(", ")}` : "No offs", events.length ? `Event: ${events.join(", ")}` : ""].filter(Boolean).join("     ") || " " }],
     cols: [{ label: "Shift", width: 0.8 }, { label: "Time", width: 1.25 }, { label: "Kiosk", width: 1 }],
     rows: dates.map(({ d, wd, dow }) => {
       const day = parseDay(valueOf(person, d));
       const row = { d, wd, sunday: dow === 0 };
       if (!day) return { ...row, cells: [{ kind: "blank" }, { kind: "blank" }, { kind: "blank" }] };
       if (day.off) return { ...row, cells: [{ kind: "O", text: "Off", span: 3 }] };
-      if (day.event && !day.parts.length) return { ...row, cells: [{ kind: "V", text: "Event", span: 3 }] };
+      const x = eventOf(day.eventId);
+      if (day.event && !day.parts.length) return { ...row, cells: [{ kind: "V", text: x ? [x.name, x.place, x.time].filter(Boolean).join(" · ") : "Event", span: 3 }] };
       const [a, b] = day.parts;
       if (day.event)
         return {
           ...row,
           cells: [
-            { kind: a.shift, text: shiftOf(a.shift).label, sub: "Event", even: true },
-            { kind: "plain", text: shiftHours(kioskOf(a.kiosk), a.shift) },
-            { kind: "plain", text: (kioskOf(a.kiosk) || { name: "" }).name, sub: "Event", even: true },
+            { kind: a.shift, text: shiftOf(a.shift).label, sub: x ? x.name : "Event", even: true },
+            { kind: "plain", text: shiftHours(kioskOf(a.kiosk), a.shift), sub: x ? x.time : "" },
+            { kind: "plain", text: (kioskOf(a.kiosk) || { name: "" }).name, sub: x ? x.place : "Event", even: true },
           ],
         };
       const two = (f) => ({ text: f(a), sub: b ? f(b) : "" });

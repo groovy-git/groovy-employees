@@ -13,6 +13,9 @@ import TopBar, { OldFigures, Updating } from "../components/TopBar";
 import { Avatar, Empty, SkeletonList, useConfirm } from "../components/ui";
 import SlipBadge from "../components/SlipBadge";
 
+// paid per event day, with no slip and no event days on the roster this month: nothing is due yet
+const onCall = (r) => !r.slip && r.employee.pay_type === "event" && !(r.employee.roster_event_days > 0);
+
 export default function Payroll({ month: fromRoute }) {
   const { toast, inr } = useApp();
   const month = validMonth(fromRoute) ? fromRoute : lastMonth();
@@ -104,7 +107,7 @@ export default function Payroll({ month: fromRoute }) {
       { label: "Days off", get: (r) => (r.slip ? r.slip.days_off : "") },
       { label: "Unpaid days", get: (r) => (r.slip ? r.slip.unpaid_days : "") },
       { label: "Paid days", get: (r) => (r.slip ? r.slip.paid_days : "") },
-      { label: "Status", get: (r) => (!r.slip ? (r.employee.pay_type === "event" ? "No slip" : "Not started") : r.slip.status === "final" ? "Final" : "Draft") },
+      { label: "Status", get: (r) => (!r.slip ? (onCall(r) ? "No slip" : "Not started") : r.slip.status === "final" ? "Final" : "Draft") },
       { label: "Emailed to", get: (r) => (r.slip ? r.slip.emailed_to : "") },
     ]);
     downloadText(`payroll-${month}.csv`, text);
@@ -171,6 +174,7 @@ export default function Payroll({ month: fromRoute }) {
                     <div className="title ellipsis">{r.employee.name}</div>
                     <div className="sub ellipsis">
                       Emp No. {r.employee.emp_no} · {r.employee.designation}
+                      {!r.slip && r.employee.roster_event_days > 0 ? ` · ${plural("event day", r.employee.roster_event_days)} on the roster` : ""}
                     </div>
                   </div>
                   <div className="right">
@@ -182,14 +186,14 @@ export default function Payroll({ month: fromRoute }) {
                     ) : (
                       <b className="money muted">{inr(r.employee.base_salary)}</b>
                     )}
-                    <div><SlipBadge slip={r.slip} eventPaid={r.employee.pay_type === "event"} /></div>
+                    <div><SlipBadge slip={r.slip} eventPaid={onCall(r)} /></div>
                   </div>
                 </button>
               ))}
             </div>
             <div className="tiny muted center mt">
               Tap a name to open the slip{s.not_started || s.on_call ? ", or to start it" : ""}.
-              {s.on_call > 0 && " Those paid per event day get a slip only for a month they worked."}
+              {s.on_call > 0 && " Those paid per event day get a slip only for a month they worked, or have event days on the roster."}
             </div>
           </>
         )}

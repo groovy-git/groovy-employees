@@ -246,19 +246,21 @@ function DraftSlip({ d, setD, q }) {
     }
   };
 
-  // a draft whose month has a roster: what it says, and the way to take it over
-  const ro = eventPaid ? null : d.roster;
+  // a draft whose month has a roster: what it says, and the way to take it over. Someone paid per event
+  // day: their days at an event on it (an older server sends nothing for them)
+  const ro = d.roster || null;
   const roWords = ro
     ? [ro.off ? `${ro.off} off` : "", ro.event ? `${ro.event} event day${ro.event === 1 ? "" : "s"}` : "", ro.half ? `${ro.half} half shift${ro.half === 1 ? "" : "s"}` : "", ro.off || ro.half || ro.event ? "" : "no days off", ro.blank ? `${ro.blank} date${ro.blank === 1 ? "" : "s"} not filled in` : ""]
         .filter(Boolean)
         .join(" · ")
     : "";
   const fillFromRoster = async () => {
-    const text =
-      `The days off on this slip become the roster's: ${roWords}. Paid offs this month: ${ro.holidays}.` +
-      (ro.event ? " Event days are counted from the dates." : "") +
-      (ro.blank ? ` The ${ro.blank === 1 ? "date" : "dates"} not filled in will count as worked.` : "") +
-      (ro.event ? " Other lines and the note stay." : " Event days, other lines and the note stay.");
+    const text = eventPaid
+      ? `The event days on this slip become the roster's: ${roWords}, with their dates. Other lines and the note stay.`
+      : `The days off on this slip become the roster's: ${roWords}. Paid offs this month: ${ro.holidays}.` +
+        (ro.event ? " Event days are counted from the dates." : "") +
+        (ro.blank ? ` The ${ro.blank === 1 ? "date" : "dates"} not filled in will count as worked.` : "") +
+        (ro.event ? " Other lines and the note stay." : " Event days, other lines and the note stay.");
     if (!(await confirm({ title: "Fill from the roster?", text, okText: "Fill" }))) return;
     run("Filling from the roster…", async () => {
       if (dirty) await save();
@@ -386,7 +388,21 @@ function DraftSlip({ d, setD, q }) {
 
         <div className="card">
           {eventPaid ? (
-            <div className="small muted mb">Paid per event day: no base salary and no days off on this slip.</div>
+            <>
+              <div className="small muted mb">Paid per event day: no base salary and no days off on this slip.</div>
+              {ro && (
+                <div className={"part-month small" + (ro.same ? " same" : "")}>
+                  <b>Roster:</b> {roWords}.{" "}
+                  {ro.same ? (
+                    "This slip has the same event days."
+                  ) : (
+                    <button type="button" className="link-btn" disabled={busy} onClick={fillFromRoster}>
+                      Fill from roster
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           ) : (
             <>
               <Field label="Base salary for the month" hint={`One day's salary: ${inr(fig.perDay)} (base ÷ ${s.salary_days})`} error={baseOk ? null : "Enter the base salary"}>
